@@ -172,9 +172,12 @@ type zeroCheckClaims struct {
 
 	workerScratch  sync.Pool // the scratch of the round kernel's workers
 	workerBlockSize int       // the block size of the round kernel
+
+	scratch     []*workerScratch // every scratch that workerScratch's New created, which the end of the level returns to the memory pool
+	scratchLock sync.Mutex
 	{{- if .Mixed }}
 	baseWorkerScratch  sync.Pool // the scratch of the first round's workers
-	baseRoundBlockSize int       // the block size of the first round's kernel
+	baseWorkerBlockSize int       // the block size of the first round's kernel
 	{{- end }}
 }
 
@@ -187,11 +190,11 @@ func newZeroCheckClaims(r *resources, levelI int, foldingCoeff {{ .ElementType }
 	gates := gkrcore.LevelGates(r.circuit, r.schedule[levelI])
 
 	firstRoundSize := 1 << (r.nbVars - 1)
-	c.workerBlockSize = c.blockSize(gates, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }})
-	c.setWorkerScratchNew(gates, firstRoundSize)
+	c.workerBlockSize = min(firstRoundSize, c.blockSize(gates, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}))
+	c.setWorkerScratchNew(gates)
 	{{- if .Mixed }}
-	c.baseRoundBlockSize = c.blockSize(gates, {{ .BaseFieldPackageName }}.Bytes, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }})
-	c.setBaseWorkerScratchNew(gates, firstRoundSize)
+	c.baseWorkerBlockSize = min(firstRoundSize, c.blockSize(gates, {{ .BaseFieldPackageName }}.Bytes, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}))
+	c.setBaseWorkerScratchNew(gates)
 	{{- end }}
 	return c
 }
@@ -257,6 +260,9 @@ func (c *zeroCheckClaims) roundFold(r {{ .ElementType }}) {
 
 // proveFinalEval provides the unique input wire values wᵢ(r₁, ..., rₙ).
 func (c *zeroCheckClaims) proveFinalEval(r []{{ .ElementType }}) []{{ .ElementType }} {
+	for _, s := range c.scratch {
+		s.dump(&c.resources.memPool)
+	}
 	return c.zeroCheckBase.proveFinalEval(r, c.eqs)
 }
 
@@ -741,6 +747,9 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $blockSize := "c.workerBlockSize" }}
 {{- $setNew := "setWorkerScratchNew" }}
 {{- $innerProduct := "InnerProduct" }}
+{{- $makeIn := printf "%s(c.resources.memPool.Make(blockSize))" $inVec }}
+{{- $makeEq := printf "%s(c.resources.memPool.Make(blockSize))" $eqVec }}
+{{- $evalPool := ", &c.resources.memPool" }}
 {{- if .Base }}
 {{- $name = "roundPolynomialBaseInputs" }}
 {{- $use = "\n// It is used for the first round, whose input tables are base field columns." }}
@@ -750,9 +759,12 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $newInIterator = "newFwdDiffIteratorLinear" }}
 {{- $state = "workerScratchBaseInputs" }}
 {{- $pool = "c.baseWorkerScratch" }}
-{{- $blockSize = "c.baseRoundBlockSize" }}
+{{- $blockSize = "c.baseWorkerBlockSize" }}
 {{- $setNew = "setBaseWorkerScratchNew" }}
 {{- $innerProduct = "InnerProductByElement" }}
+{{- $makeIn = printf "make(%s, blockSize)" $inVec }}
+{{- $makeEq = printf "make(%s, blockSize)" $eqVec }}
+{{- $evalPool = "" }}
 {{- else if .Config.Mixed }}
 {{- $name = "roundPolynomialExt" }}
 {{- $use = "\n// It is used for every round after the first, which runs entirely over the extension." }}
@@ -768,9 +780,9 @@ type {{ $state }} struct {
 }
 
 // {{ $setNew }} sets the constructor of the scratch of the workers of {{ $name }}, for blocks of the
-// size of the first round, whose tables have firstRoundSize pairs of entries, and for the level's gates.
-func (c *zeroCheckClaims) {{ $setNew }}(gates []gkr.GateBytecode, firstRoundSize int) {
-	blockSize := min(firstRoundSize, {{ $blockSize }})
+// level's block size and for the level's gates.
+func (c *zeroCheckClaims) {{ $setNew }}(gates []gkr.GateBytecode) {
+	blockSize := {{ $blockSize }}
 	{{ $pool }}.New = func() any {
 		s := &{{ $state }}{
 			evaluators: make([]{{ .Config.EvaluatorQualifier }}{{ $gbe }}, len(gates)),
@@ -778,15 +790,35 @@ func (c *zeroCheckClaims) {{ $setNew }}(gates []gkr.GateBytecode, firstRoundSize
 			eqIts:      make([]{{ $iterator }}, len(gates)),
 		}
 		for k := range s.inputIts {
-			s.inputIts[k] = {{ $newInIterator }}(make({{ $inVec }}, blockSize), make({{ $inVec }}, blockSize))
+			s.inputIts[k] = {{ $newInIterator }}({{ $makeIn }}, {{ $makeIn }})
 		}
 		for w, gate := range gates {
-			s.evaluators[w] = {{ .Config.EvaluatorQualifier }}New{{ $gbe }}(gate, blockSize)
-			s.eqIts[w] = {{ $newIterator }}(make({{ $eqVec }}, blockSize), make({{ $eqVec }}, blockSize))
+			s.evaluators[w] = {{ .Config.EvaluatorQualifier }}New{{ $gbe }}(gate, blockSize{{ $evalPool }})
+			s.eqIts[w] = {{ $newIterator }}({{ $makeEq }}, {{ $makeEq }})
 		}
+		{{- if not .Base }}
+		c.scratchLock.Lock()
+		c.scratch = append(c.scratch, s)
+		c.scratchLock.Unlock()
+		{{- end }}
 		return s
 	}
 }
+{{- if not .Base }}
+
+// dump returns the memory of the iterators and of the block evaluators to pool.
+func (s *{{ $state }}) dump(pool *polynomial.Pool{{ .Config.ExtensionSuffix }}) {
+	for k := range s.inputIts {
+		pool.Dump(s.inputIts[k].step, s.inputIts[k].cur)
+	}
+	for w := range s.eqIts {
+		pool.Dump(s.eqIts[w].step, s.eqIts[w].cur)
+	}
+	for w := range s.evaluators {
+		s.evaluators[w].Dump()
+	}
+}
+{{- end }}
 
 // {{ $name }} computes gⱼ = ∑ₕ ∑ᵥ eqs[v](Xⱼ, h...) · gateᵥ(inputs(Xⱼ, h...)).
 // The polynomial is represented by the evaluations gⱼ(1), gⱼ(2), ..., gⱼ(deg(gⱼ)).

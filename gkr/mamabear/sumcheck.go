@@ -172,10 +172,13 @@ type zeroCheckClaims struct {
 	zeroCheckBase
 	eqs []polynomial.MultiLinE3 // per-wire interpolation bases for evaluating wire assignments at challenge points
 
-	workerScratch      sync.Pool // the scratch of the round kernel's workers
-	workerBlockSize    int       // the block size of the round kernel
-	baseWorkerScratch  sync.Pool // the scratch of the first round's workers
-	baseRoundBlockSize int       // the block size of the first round's kernel
+	workerScratch   sync.Pool // the scratch of the round kernel's workers
+	workerBlockSize int       // the block size of the round kernel
+
+	scratch             []*workerScratch // every scratch that workerScratch's New created, which the end of the level returns to the memory pool
+	scratchLock         sync.Mutex
+	baseWorkerScratch   sync.Pool // the scratch of the first round's workers
+	baseWorkerBlockSize int       // the block size of the first round's kernel
 }
 
 // newZeroCheckClaims returns the claims of level levelI, with the block sizes of the round kernels, and
@@ -187,10 +190,10 @@ func newZeroCheckClaims(r *resources, levelI int, foldingCoeff extensions.E3) *z
 	gates := gkrcore.LevelGates(r.circuit, r.schedule[levelI])
 
 	firstRoundSize := 1 << (r.nbVars - 1)
-	c.workerBlockSize = c.blockSize(gates, extensions.BytesE3, extensions.BytesE3)
-	c.setWorkerScratchNew(gates, firstRoundSize)
-	c.baseRoundBlockSize = c.blockSize(gates, mamabear.Bytes, extensions.BytesE3)
-	c.setBaseWorkerScratchNew(gates, firstRoundSize)
+	c.workerBlockSize = min(firstRoundSize, c.blockSize(gates, extensions.BytesE3, extensions.BytesE3))
+	c.setWorkerScratchNew(gates)
+	c.baseWorkerBlockSize = min(firstRoundSize, c.blockSize(gates, mamabear.Bytes, extensions.BytesE3))
+	c.setBaseWorkerScratchNew(gates)
 	return c
 }
 
@@ -204,9 +207,9 @@ type workerScratch struct {
 }
 
 // setWorkerScratchNew sets the constructor of the scratch of the workers of roundPolynomialExt, for blocks of the
-// size of the first round, whose tables have firstRoundSize pairs of entries, and for the level's gates.
-func (c *zeroCheckClaims) setWorkerScratchNew(gates []gkr.GateBytecode, firstRoundSize int) {
-	blockSize := min(firstRoundSize, c.workerBlockSize)
+// level's block size and for the level's gates.
+func (c *zeroCheckClaims) setWorkerScratchNew(gates []gkr.GateBytecode) {
+	blockSize := c.workerBlockSize
 	c.workerScratch.New = func() any {
 		s := &workerScratch{
 			evaluators: make([]evaluator.GateBlockEvaluatorMixed, len(gates)),
@@ -214,13 +217,29 @@ func (c *zeroCheckClaims) setWorkerScratchNew(gates []gkr.GateBytecode, firstRou
 			eqIts:      make([]fwdDiffIteratorLinearE3, len(gates)),
 		}
 		for k := range s.inputIts {
-			s.inputIts[k] = newFwdDiffIteratorLinearE3(make(extensions.VectorE3, blockSize), make(extensions.VectorE3, blockSize))
+			s.inputIts[k] = newFwdDiffIteratorLinearE3(extensions.VectorE3(c.resources.memPool.Make(blockSize)), extensions.VectorE3(c.resources.memPool.Make(blockSize)))
 		}
 		for w, gate := range gates {
-			s.evaluators[w] = evaluator.NewGateBlockEvaluatorMixed(gate, blockSize)
-			s.eqIts[w] = newFwdDiffIteratorLinearE3(make(extensions.VectorE3, blockSize), make(extensions.VectorE3, blockSize))
+			s.evaluators[w] = evaluator.NewGateBlockEvaluatorMixed(gate, blockSize, &c.resources.memPool)
+			s.eqIts[w] = newFwdDiffIteratorLinearE3(extensions.VectorE3(c.resources.memPool.Make(blockSize)), extensions.VectorE3(c.resources.memPool.Make(blockSize)))
 		}
+		c.scratchLock.Lock()
+		c.scratch = append(c.scratch, s)
+		c.scratchLock.Unlock()
 		return s
+	}
+}
+
+// dump returns the memory of the iterators and of the block evaluators to pool.
+func (s *workerScratch) dump(pool *polynomial.PoolE3) {
+	for k := range s.inputIts {
+		pool.Dump(s.inputIts[k].step, s.inputIts[k].cur)
+	}
+	for w := range s.eqIts {
+		pool.Dump(s.eqIts[w].step, s.eqIts[w].cur)
+	}
+	for w := range s.evaluators {
+		s.evaluators[w].Dump()
 	}
 }
 
@@ -288,9 +307,9 @@ type workerScratchBaseInputs struct {
 }
 
 // setBaseWorkerScratchNew sets the constructor of the scratch of the workers of roundPolynomialBaseInputs, for blocks of the
-// size of the first round, whose tables have firstRoundSize pairs of entries, and for the level's gates.
-func (c *zeroCheckClaims) setBaseWorkerScratchNew(gates []gkr.GateBytecode, firstRoundSize int) {
-	blockSize := min(firstRoundSize, c.baseRoundBlockSize)
+// level's block size and for the level's gates.
+func (c *zeroCheckClaims) setBaseWorkerScratchNew(gates []gkr.GateBytecode) {
+	blockSize := c.baseWorkerBlockSize
 	c.baseWorkerScratch.New = func() any {
 		s := &workerScratchBaseInputs{
 			evaluators: make([]evaluator.GateBlockEvaluator, len(gates)),
@@ -316,7 +335,7 @@ func (c *zeroCheckClaims) setBaseWorkerScratchNew(gates []gkr.GateBytecode, firs
 func (c *zeroCheckClaims) roundPolynomialBaseInputs() polynomial.PolynomialE3 {
 	degree := c.resources.circuit.ZeroCheckDegree(c.resources.schedule[c.levelI])
 	sumSize := len(c.eqs[0]) / 2
-	blockSize := min(sumSize, c.baseRoundBlockSize)
+	blockSize := min(sumSize, c.baseWorkerBlockSize)
 
 	p := make([]extensions.E3, degree)
 	var mu sync.Mutex
@@ -407,6 +426,9 @@ func (c *zeroCheckClaims) roundFold(r extensions.E3) {
 
 // proveFinalEval provides the unique input wire values wᵢ(r₁, ..., rₙ).
 func (c *zeroCheckClaims) proveFinalEval(r []extensions.E3) []extensions.E3 {
+	for _, s := range c.scratch {
+		s.dump(&c.resources.memPool)
+	}
 	return c.zeroCheckBase.proveFinalEval(r, c.eqs)
 }
 
