@@ -53,7 +53,7 @@ func testGates(t *testing.T) []gkr.GateBytecode {
 // 16.
 func TestGateBlockEvaluator(t *testing.T) {
 	gates := testGates(t)
-	pool := {{ .BasePolynomial }}.NewPool(testBlockSize)
+	pool := {{ .BasePolynomial }}.NewPool()
 
 	for _, n := range []int{testSingle, testBlockSize, testPartial} {
 		t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {
@@ -91,7 +91,7 @@ func TestGateBlockEvaluator(t *testing.T) {
 // TestGateBlockEvaluatorMixed is TestGateBlockEvaluator for the evaluators over the extension.
 func TestGateBlockEvaluatorMixed(t *testing.T) {
 	gates := testGates(t)
-	pool := polynomial.NewPool{{ .ExtensionSuffix }}(testBlockSize)
+	pool := polynomial.NewPool{{ .ExtensionSuffix }}()
 
 	for _, n := range []int{testSingle, testBlockSize, testPartial} {
 		t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {

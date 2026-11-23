@@ -221,7 +221,7 @@ func Prove(c Circuit, schedule constraint.GkrProvingSchedule, assignment WireAss
 	for _, opt := range opts {
 		opt(&r)
 	}
-	r.memPool = polynomial.NewPool(gkrcore.MemoryRequirements(c, nbInstances)...)
+	r.memPool = polynomial.NewPool()
 	r.workers = utils.NewWorkerPool()
 	defer r.workers.Stop()
 

@@ -229,7 +229,7 @@ func Prove[D hash.ArrayBlock[koalabear.Element]](c Circuit, schedule constraint.
 	for _, opt := range opts {
 		opt(&r)
 	}
-	r.memPool = polynomial.NewPoolE6(gkrcore.MemoryRequirements(c, nbInstances)...)
+	r.memPool = polynomial.NewPoolE6()
 	r.workers = utils.NewWorkerPool()
 	defer r.workers.Stop()
 

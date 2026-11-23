@@ -56,7 +56,7 @@ func testGates(t *testing.T) []gkr.GateBytecode {
 // 16.
 func TestGateBlockEvaluator(t *testing.T) {
 	gates := testGates(t)
-	pool := polynomial.NewPool(testBlockSize)
+	pool := polynomial.NewPool()
 
 	for _, n := range []int{testSingle, testBlockSize, testPartial} {
 		t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {

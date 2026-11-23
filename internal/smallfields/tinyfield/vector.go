@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"io"
 	"math/bits"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 
@@ -348,46 +350,266 @@ func (vector Vector) Equal(other Vector) bool {
 	return slices.Equal(vector, other)
 }
 
-// Neg sets self to -a, element-wise. self may be identical to a; partially overlapping slices are not supported.
-// It panics if the vectors don't have the same length.
+// Neg sets vector[i] = -a[i] for all i.
+//
+// vector may be identical to a; partially overlapping slices are not
+// supported. It panics if the vectors don't have the same length.
 func (vector Vector) Neg(a Vector) {
 	if len(a) != len(vector) {
 		panic("vector.Neg: vectors don't have the same length")
 	}
-	for i := range a {
-		vector[i].Neg(&a[i])
+	if len(vector) == 0 {
+		return
 	}
+	vectorNeg(vector, a)
 }
 
-// ScalarAdd adds the scalar c to each element of a and stores the result in self.
-// self may be identical to a, and c may point into self; partially overlapping slices are not supported. It panics if the vectors don't have the same length.
+// ScalarAdd sets vector[i] = a[i] + c for all i.
+//
+// vector may be identical to a, and c may point into vector or a; partially
+// overlapping slices are not supported. It panics if the vectors don't have
+// the same length.
 func (vector Vector) ScalarAdd(a Vector, c *Element) {
 	if len(a) != len(vector) {
 		panic("vector.ScalarAdd: vectors don't have the same length")
 	}
-	cc := *c
-	for i := range a {
-		vector[i].Add(&a[i], &cc)
+	if len(vector) == 0 {
+		return
 	}
+	cc := *c
+	vectorScalarAdd(vector, a, &cc)
 }
 
-// ScalarSub subtracts the scalar c from each element of a and stores the result in self.
-// self may be identical to a, and c may point into self; partially overlapping slices are not supported. It panics if the vectors don't have the same length.
+// ScalarSub sets vector[i] = a[i] - c for all i.
+//
+// vector may be identical to a, and c may point into vector or a; partially
+// overlapping slices are not supported. It panics if the vectors don't have
+// the same length.
 func (vector Vector) ScalarSub(a Vector, c *Element) {
+	if len(a) != len(vector) {
+		panic("vector.ScalarSub: vectors don't have the same length")
+	}
+	if len(vector) == 0 {
+		return
+	}
 	var negC Element
 	negC.Neg(c)
 	vector.ScalarAdd(a, &negC)
 }
 
-// ScalarSubFrom subtracts each element of a from the scalar c and stores the result in self.
-// self may be identical to a, and c may point into self; partially overlapping slices are not supported. It panics if the vectors don't have the same length.
+// ScalarSubFrom sets vector[i] = c - a[i] for all i.
+//
+// vector may be identical to a, and c may point into vector or a; partially
+// overlapping slices are not supported. It panics if the vectors don't have
+// the same length.
 func (vector Vector) ScalarSubFrom(c *Element, a Vector) {
 	if len(a) != len(vector) {
 		panic("vector.ScalarSubFrom: vectors don't have the same length")
 	}
+	if len(vector) == 0 {
+		return
+	}
 	cc := *c
-	for i := range a {
-		vector[i].Sub(&cc, &a[i])
+	vectorScalarSubFrom(vector, a, &cc)
+}
+
+func negVecGeneric(res, a Vector) {
+	for i := range res {
+		res[i].Neg(&a[i])
+	}
+}
+
+func scalarAddVecGeneric(res, a Vector, c *Element) {
+	for i := range res {
+		res[i].Add(&a[i], c)
+	}
+}
+
+func scalarSubFromVecGeneric(res, a Vector, c *Element) {
+	for i := range res {
+		res[i].Sub(c, &a[i])
+	}
+}
+
+// FoldPairs folds layer in pairs, as in one FRI folding round:
+//
+//	vector[j] = (layer[2j] + layer[2j+1]) / 2 + alpha · halfInvTwiddles[j] · (layer[2j] − layer[2j+1])
+//
+// FoldPairs halves the even part (p + q) itself, but multiplies the odd part
+// (p − q) by halfInvTwiddles[j] as given: callers pass (2·x_j)⁻¹, where x_j is
+// the evaluation point of the pair. Callers holding x_j⁻¹ must halve it first,
+// or the odd term is off by a factor of 2.
+//
+// It panics unless len(layer) == 2·len(vector) and
+// len(halfInvTwiddles) == len(vector). vector may be layer[:len(vector)]
+// (folding in place); alpha may point into vector or layer. Other overlaps are
+// not supported.
+func (vector Vector) FoldPairs(layer, halfInvTwiddles Vector, alpha *Element) {
+	n := len(vector)
+	if len(layer) != 2*n || len(halfInvTwiddles) != n {
+		panic("vector.FoldPairs: len(layer) must be 2·len(vector) and len(halfInvTwiddles) len(vector)")
+	}
+	if n == 0 {
+		return
+	}
+	aa := *alpha
+	vectorFoldPairs(vector, layer, halfInvTwiddles, &aa)
+}
+
+func foldPairsVecGeneric(res, layer, halfInvTwiddles Vector, alpha *Element) {
+	var s, d Element
+	for j := range res {
+		p, q := &layer[2*j], &layer[2*j+1]
+		s.Add(p, q)
+		s.Halve()
+		d.Sub(p, q)
+		d.Mul(&d, &halfInvTwiddles[j]).Mul(&d, alpha)
+		res[j].Add(&s, &d)
+	}
+}
+
+// MulAcc sets vector[i] += a[i] * b[i] for all i.
+//
+// vector may be identical to a and/or b; partially overlapping slices are not
+// supported. It panics if the vectors don't have the same length.
+func (vector Vector) MulAcc(a, b Vector) {
+	if len(a) != len(vector) || len(b) != len(vector) {
+		panic("vector.MulAcc: vectors don't have the same length")
+	}
+	vectorMulAcc(vector, a, b)
+}
+
+// ScalarMulAcc sets vector[i] += a[i] * c for all i.
+//
+// vector may be identical to a, and c may point into vector or a; partially
+// overlapping slices are not supported. It panics if the vectors don't have
+// the same length.
+func (vector Vector) ScalarMulAcc(a Vector, c *Element) {
+	if len(a) != len(vector) {
+		panic("vector.ScalarMulAcc: vectors don't have the same length")
+	}
+	if len(vector) == 0 {
+		return
+	}
+	cc := *c
+	vectorScalarMulAcc(vector, a, &cc)
+}
+
+// ScalarMulAdd sets vector[i] = vector[i] * c + b[i] for all i: one Horner
+// step applied across the vector.
+//
+// vector may be identical to b, and c may point into vector or b; partially
+// overlapping slices are not supported. It panics if the vectors don't have
+// the same length.
+func (vector Vector) ScalarMulAdd(b Vector, c *Element) {
+	if len(b) != len(vector) {
+		panic("vector.ScalarMulAdd: vectors don't have the same length")
+	}
+	if len(vector) == 0 {
+		return
+	}
+	cc := *c
+	vectorScalarMulAdd(vector, b, &cc)
+}
+
+// BatchInvert returns a new vector with every element of vector inverted,
+// using Montgomery batch inversion trick; zero elements stay zero. See
+// [BatchInvert].
+func (vector Vector) BatchInvert() Vector {
+	return BatchInvert(vector)
+}
+
+// BatchInvertInto sets vector[i] to the inverse of a[i] (zero if a[i] is
+// zero), with the contract of [BatchInvertInto]: vector may be the very same
+// slice as a, in which case the scratch space comes from an internal pool.
+func (vector Vector) BatchInvertInto(a Vector) {
+	BatchInvertInto(vector, a)
+}
+
+// BatchInvertIntoScratch is BatchInvertInto with caller-provided scratch
+// space, with the contract of [BatchInvertIntoScratch]: scratch must have at
+// least len(a) elements and must not overlap vector or a.
+func (vector Vector) BatchInvertIntoScratch(a, scratch Vector) {
+	BatchInvertIntoScratch(vector, a, scratch)
+}
+
+// PrefixProduct computes the prefix product of the vector in place, i.e.
+// vector[i] = vector[0] * vector[1] * ... * vector[i].
+//
+// Long vectors are split in chunks processed in parallel, by at most nbTasks
+// goroutines if nbTasks is given and positive, and at most GOMAXPROCS
+// goroutines in any case.
+func (vector Vector) PrefixProduct(nbTasks ...int) {
+	n := len(vector)
+	nbWorkers := runtime.GOMAXPROCS(0)
+	if len(nbTasks) == 1 && nbTasks[0] > 0 {
+		nbWorkers = min(nbWorkers, nbTasks[0])
+	}
+	// the second pass (a ScalarMul per chunk) and the goroutines only pay off
+	// on long vectors and chunks; the thresholds are measured
+	// (BenchmarkVectorPrefixProduct, 64 cores).
+	nbWorkers = min(nbWorkers, n/4096)
+	if n < 1<<15 || nbWorkers < 2 {
+		vector.prefixProductGeneric()
+		return
+	}
+
+	// first pass: the prefix product of every chunk, independently.
+	chunks := parallel.Chunks(n, nbWorkers)
+	var wg sync.WaitGroup
+	for _, c := range chunks {
+		wg.Go(func() {
+			vector[c[0]:c[1]].prefixProductGeneric()
+		})
+	}
+	wg.Wait()
+
+	// carry[i] is the product of the chunks before chunk i.
+	carry := make([]Element, len(chunks))
+	carry[1] = vector[chunks[0][1]-1]
+	for i := 2; i < len(chunks); i++ {
+		carry[i].Mul(&carry[i-1], &vector[chunks[i-1][1]-1])
+	}
+
+	// second pass: every chunk but the first is multiplied by its carry.
+	for i := 1; i < len(chunks); i++ {
+		wg.Go(func() {
+			chunk := vector[chunks[i][0]:chunks[i][1]]
+			chunk.ScalarMul(chunk, &carry[i])
+		})
+	}
+	wg.Wait()
+}
+
+// prefixProductGeneric is the sequential PrefixProduct.
+func (vector Vector) prefixProductGeneric() {
+	for i := 1; i < len(vector); i++ {
+		vector[i].Mul(&vector[i], &vector[i-1])
+	}
+}
+
+func mulAccVecGeneric(res, a, b Vector) {
+	var t Element
+	for i := range res {
+		t.Mul(&a[i], &b[i])
+		res[i].Add(&res[i], &t)
+	}
+}
+
+func scalarMulAccVecGeneric(res, a Vector, c *Element) {
+	var t Element
+	for i := range res {
+		t.Mul(&a[i], c)
+		res[i].Add(&res[i], &t)
+	}
+}
+
+func scalarMulAddVecGeneric(res, b Vector, c *Element) {
+	// compute into t first: b may alias res.
+	var t Element
+	for i := range res {
+		t.Mul(&res[i], c)
+		res[i].Add(&t, &b[i])
 	}
 }
 
@@ -413,8 +635,12 @@ func scalarMulVecGeneric(res, a Vector, b *Element) {
 	if len(a) != len(res) {
 		panic("vector.ScalarMul: vectors don't have the same length")
 	}
+	if len(a) == 0 {
+		return
+	}
+	bb := *b // b may point into res
 	for i := range len(a) {
-		res[i].Mul(&a[i], b)
+		res[i].Mul(&a[i], &bb)
 	}
 }
 
