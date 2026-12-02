@@ -171,19 +171,19 @@ type zeroCheckClaims struct {
 	eqs []polynomial.MultiLin // per-wire interpolation bases for evaluating wire assignments at challenge points
 }
 
-// workerScratch is the scratch of one block of roundPolynomial: the block evaluator of each wire of the
+// blockState is the state of one block of roundPolynomial: the block evaluator of each wire of the
 // level, and an iterator over each unique input and over each wire's eq table, which hold the values
 // at the current point.
-type workerScratch struct {
+type blockState struct {
 	evaluators []evaluator.GateBlockEvaluator // per wire
 	inputIts   []fwdDiffIteratorLinear        // per unique input
 	eqIts      []fwdDiffIteratorLinear        // per wire
 }
 
-// newWorkerScratch returns the scratch of a block of roundPolynomial, of at most blockSize instances
+// newBlockState returns the state of a block of roundPolynomial, of at most blockSize instances
 // of the level's gates.
-func (c *zeroCheckClaims) newWorkerScratch(gates []gkr.GateBytecode, blockSize int) *workerScratch {
-	s := &workerScratch{
+func (c *zeroCheckClaims) newBlockState(gates []gkr.GateBytecode, blockSize int) *blockState {
+	s := &blockState{
 		evaluators: make([]evaluator.GateBlockEvaluator, len(gates)),
 		inputIts:   make([]fwdDiffIteratorLinear, len(c.input)),
 		eqIts:      make([]fwdDiffIteratorLinear, len(gates)),
@@ -199,7 +199,7 @@ func (c *zeroCheckClaims) newWorkerScratch(gates []gkr.GateBytecode, blockSize i
 }
 
 // dump returns the memory of the iterators and of the block evaluators to the resources' pools.
-func (s *workerScratch) dump(r *resources) {
+func (s *blockState) dump(r *resources) {
 	for k := range s.inputIts {
 		r.memPool.Dump(s.inputIts[k].step, s.inputIts[k].cur)
 	}
@@ -225,7 +225,7 @@ func (c *zeroCheckClaims) roundPolynomial() polynomial.Polynomial {
 	var mu sync.Mutex
 	computeBlock := func(offset, end int) {
 		blockLen := end - offset
-		s := c.newWorkerScratch(gates, blockSize)
+		s := c.newBlockState(gates, blockSize)
 		defer s.dump(c.resources)
 		res := make([]fr.Element, degree)
 

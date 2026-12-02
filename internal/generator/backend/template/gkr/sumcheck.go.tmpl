@@ -712,8 +712,8 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $eqVec := printf "%s.Vector%s" .Config.FieldPackageName .Config.ExtensionSuffix }}
 {{- $inVec := $eqVec }}
 {{- $gbe := "GateBlockEvaluator" }}
-{{- $state := "workerScratch" }}
-{{- $newScratch := "newWorkerScratch" }}
+{{- $state := "blockState" }}
+{{- $newState := "newBlockState" }}
 {{- $innerProduct := "InnerProduct" }}
 {{- $inPool := "memPool" }}
 {{- $inBytes := printf "%s.Bytes%s" .Config.FieldPackageName .Config.ExtensionSuffix }}
@@ -723,8 +723,8 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $inputs = "c.baseInput" }}
 {{- $inIterator = "fwdDiffIteratorLinear" }}
 {{- $newInIterator = "newFwdDiffIteratorLinear" }}
-{{- $state = "workerScratchBaseInputs" }}
-{{- $newScratch = "newWorkerScratchBaseInputs" }}
+{{- $state = "blockStateBaseInputs" }}
+{{- $newState = "newBlockStateBaseInputs" }}
 {{- $innerProduct = "InnerProductByElement" }}
 {{- $inPool = "baseMemPool" }}
 {{- $inBytes = printf "%s.Bytes" .Config.BaseFieldPackageName }}
@@ -737,7 +737,7 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $makeIn := printf "%s(c.resources.%s.Make(blockSize))" $inVec $inPool }}
 {{- $makeEq := printf "%s(c.resources.memPool.Make(blockSize))" $eqVec }}
 {{- $evalPool := printf ", &c.resources.%s" $inPool }}
-// {{ $state }} is the scratch of one block of {{ $name }}: the block evaluator of each wire of the
+// {{ $state }} is the state of one block of {{ $name }}: the block evaluator of each wire of the
 // level, and an iterator over each unique input and over each wire's eq table, which hold the values
 // at the current point.
 type {{ $state }} struct {
@@ -746,9 +746,9 @@ type {{ $state }} struct {
 	eqIts      []{{ $iterator }}                            // per wire
 }
 
-// {{ $newScratch }} returns the scratch of a block of {{ $name }}, of at most blockSize instances
+// {{ $newState }} returns the state of a block of {{ $name }}, of at most blockSize instances
 // of the level's gates.
-func (c *zeroCheckClaims) {{ $newScratch }}(gates []gkr.GateBytecode, blockSize int) *{{ $state }} {
+func (c *zeroCheckClaims) {{ $newState }}(gates []gkr.GateBytecode, blockSize int) *{{ $state }} {
 	s := &{{ $state }}{
 		evaluators: make([]{{ .Config.EvaluatorQualifier }}{{ $gbe }}, len(gates)),
 		inputIts:   make([]{{ $inIterator }}, len({{ $inputs }})),
@@ -791,7 +791,7 @@ func (c *zeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Config.Extensio
 	var mu sync.Mutex
 	computeBlock := func(offset, end int) {
 		blockLen := end - offset
-		s := c.{{ $newScratch }}(gates, blockSize)
+		s := c.{{ $newState }}(gates, blockSize)
 		defer s.dump(c.resources)
 		res := make([]{{ .Config.ElementType }}, degree)
 

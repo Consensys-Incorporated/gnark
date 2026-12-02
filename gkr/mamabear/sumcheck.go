@@ -173,19 +173,19 @@ type zeroCheckClaims struct {
 	eqs []polynomial.MultiLinE3 // per-wire interpolation bases for evaluating wire assignments at challenge points
 }
 
-// workerScratch is the scratch of one block of roundPolynomialExt: the block evaluator of each wire of the
+// blockState is the state of one block of roundPolynomialExt: the block evaluator of each wire of the
 // level, and an iterator over each unique input and over each wire's eq table, which hold the values
 // at the current point.
-type workerScratch struct {
+type blockState struct {
 	evaluators []evaluator.GateBlockEvaluatorMixed // per wire
 	inputIts   []fwdDiffIteratorLinearE3           // per unique input
 	eqIts      []fwdDiffIteratorLinearE3           // per wire
 }
 
-// newWorkerScratch returns the scratch of a block of roundPolynomialExt, of at most blockSize instances
+// newBlockState returns the state of a block of roundPolynomialExt, of at most blockSize instances
 // of the level's gates.
-func (c *zeroCheckClaims) newWorkerScratch(gates []gkr.GateBytecode, blockSize int) *workerScratch {
-	s := &workerScratch{
+func (c *zeroCheckClaims) newBlockState(gates []gkr.GateBytecode, blockSize int) *blockState {
+	s := &blockState{
 		evaluators: make([]evaluator.GateBlockEvaluatorMixed, len(gates)),
 		inputIts:   make([]fwdDiffIteratorLinearE3, len(c.input)),
 		eqIts:      make([]fwdDiffIteratorLinearE3, len(gates)),
@@ -201,7 +201,7 @@ func (c *zeroCheckClaims) newWorkerScratch(gates []gkr.GateBytecode, blockSize i
 }
 
 // dump returns the memory of the iterators and of the block evaluators to the resources' pools.
-func (s *workerScratch) dump(r *resources) {
+func (s *blockState) dump(r *resources) {
 	for k := range s.inputIts {
 		r.memPool.Dump(s.inputIts[k].step, s.inputIts[k].cur)
 	}
@@ -228,7 +228,7 @@ func (c *zeroCheckClaims) roundPolynomialExt() polynomial.PolynomialE3 {
 	var mu sync.Mutex
 	computeBlock := func(offset, end int) {
 		blockLen := end - offset
-		s := c.newWorkerScratch(gates, blockSize)
+		s := c.newBlockState(gates, blockSize)
 		defer s.dump(c.resources)
 		res := make([]extensions.E3, degree)
 
@@ -268,19 +268,19 @@ func (c *zeroCheckClaims) roundPolynomialExt() polynomial.PolynomialE3 {
 	return p
 }
 
-// workerScratchBaseInputs is the scratch of one block of roundPolynomialBaseInputs: the block evaluator of each wire of the
+// blockStateBaseInputs is the state of one block of roundPolynomialBaseInputs: the block evaluator of each wire of the
 // level, and an iterator over each unique input and over each wire's eq table, which hold the values
 // at the current point.
-type workerScratchBaseInputs struct {
+type blockStateBaseInputs struct {
 	evaluators []evaluator.GateBlockEvaluator // per wire
 	inputIts   []fwdDiffIteratorLinear        // per unique input
 	eqIts      []fwdDiffIteratorLinearE3      // per wire
 }
 
-// newWorkerScratchBaseInputs returns the scratch of a block of roundPolynomialBaseInputs, of at most blockSize instances
+// newBlockStateBaseInputs returns the state of a block of roundPolynomialBaseInputs, of at most blockSize instances
 // of the level's gates.
-func (c *zeroCheckClaims) newWorkerScratchBaseInputs(gates []gkr.GateBytecode, blockSize int) *workerScratchBaseInputs {
-	s := &workerScratchBaseInputs{
+func (c *zeroCheckClaims) newBlockStateBaseInputs(gates []gkr.GateBytecode, blockSize int) *blockStateBaseInputs {
+	s := &blockStateBaseInputs{
 		evaluators: make([]evaluator.GateBlockEvaluator, len(gates)),
 		inputIts:   make([]fwdDiffIteratorLinear, len(c.baseInput)),
 		eqIts:      make([]fwdDiffIteratorLinearE3, len(gates)),
@@ -296,7 +296,7 @@ func (c *zeroCheckClaims) newWorkerScratchBaseInputs(gates []gkr.GateBytecode, b
 }
 
 // dump returns the memory of the iterators and of the block evaluators to the resources' pools.
-func (s *workerScratchBaseInputs) dump(r *resources) {
+func (s *blockStateBaseInputs) dump(r *resources) {
 	for k := range s.inputIts {
 		r.baseMemPool.Dump(s.inputIts[k].step, s.inputIts[k].cur)
 	}
@@ -323,7 +323,7 @@ func (c *zeroCheckClaims) roundPolynomialBaseInputs() polynomial.PolynomialE3 {
 	var mu sync.Mutex
 	computeBlock := func(offset, end int) {
 		blockLen := end - offset
-		s := c.newWorkerScratchBaseInputs(gates, blockSize)
+		s := c.newBlockStateBaseInputs(gates, blockSize)
 		defer s.dump(c.resources)
 		res := make([]extensions.E3, degree)
 
