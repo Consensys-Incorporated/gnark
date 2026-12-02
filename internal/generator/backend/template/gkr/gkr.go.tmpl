@@ -84,6 +84,9 @@ type resources struct {
 	nbVars             int
 	assignment         WireAssignment
 	memPool            polynomial.Pool{{ .ExtensionSuffix }}
+	{{- if .Mixed }}
+	baseMemPool        basePolynomial.Pool // base field slices, for the first round's worker scratch
+	{{- end }}
 	workers            *utils.WorkerPool
 	circuit            Circuit
 	schedule           constraint.GkrProvingSchedule
@@ -246,6 +249,9 @@ func Prove{{ $typeParams }}(c Circuit, schedule constraint.GkrProvingSchedule, a
 		opt(&r)
 	}
 	r.memPool = polynomial.NewPool{{ .ExtensionSuffix }}()
+	{{- if .Mixed }}
+	r.baseMemPool = basePolynomial.NewPool()
+	{{- end }}
 	r.workers = utils.NewWorkerPool()
 	defer r.workers.Stop()
 
