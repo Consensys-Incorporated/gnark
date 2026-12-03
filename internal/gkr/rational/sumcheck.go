@@ -395,7 +395,7 @@ func (c *zeroCheckBase) blockSize(gates []gkr.GateBytecode, inputSize, eqSize in
 		maxOtherRegisters = max(maxOtherRegisters, gate.NbRegisters()-gate.NbIn)
 	}
 	perInstance := 2*len(c.input)*inputSize + 2*len(gates)*eqSize + (maxOtherRegisters+1)*inputSize
-	return max(16, c.resources.cacheBudget/perInstance/16*16)
+	return max(16, cacheBudget/perInstance/16*16)
 }
 
 func (c *zeroCheckBase) varsNum() int {
