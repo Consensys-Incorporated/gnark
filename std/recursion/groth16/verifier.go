@@ -625,16 +625,11 @@ func (v *Verifier[FR, G1El, G2El, GtEl]) IsValidProof(vk VerifyingKey[G1El, G2El
 	kSum = v.curve.AddUnified(kSum, &vk.G1.K[0])
 
 	for i := range proof.Commitments {
-		// proof.Commitments[i] is asserted to be in G1 by AssertCommitment
-		// above, so this is a chord between two genuine G1 points. It is still
-		// an incomplete addition: hitting kSum.X == Commitments[i].X leaves the
-		// slope unconstrained. Reaching that requires inverting the
-		// commitment's Fiat-Shamir hash (the commitment is bound into the
-		// challenge that defines kSum), so it is not exploitable. A guarded
-		// addition would close it, but algebra.Curve exposes only Add and
-		// AddUnified; adding AddGuarded means extending the interface and all
-		// four backends, which is out of scope for this fix.
-		kSum = v.curve.Add(kSum, &proof.Commitments[i].G1El)
+		// Complete addition: proof.Commitments[i] comes from the proof
+		// (asserted to be in G1 by AssertCommitment above), and the incomplete
+		// Add does not handle kSum == Commitments[i]. Reaching that needs
+		// inverting the commitment's Fiat-Shamir hash, so this is hardening.
+		kSum = v.curve.AddUnified(kSum, &proof.Commitments[i].G1El)
 	}
 
 	// Ar, Krs and Bs are prover-supplied and must be in G1/G2 before pairing:
