@@ -198,6 +198,16 @@ func (f *Field[T]) add(a, b *Element[T], nextOverflow uint) *Element[T] {
 	return f.newInternalElement(limbs, nextOverflow)
 }
 
+// Sum returns the sum of the inputs. Doesn't mutate the inputs.
+//
+// Every limb of an input with overflow o is less than 2^(BitsPerLimb+o), so
+// the limbs of the sum of n inputs are less than
+// 2^(BitsPerLimb+maxOverflow_i+bits.Len(n)). If this would exceed the maximal
+// allowed overflow, then Sum first reduces the inputs whose overflow is too
+// large. If even the reduced inputs leave no room for the n additions, then
+// it splits the sum in two halves and combines them with [Field.Add], which
+// enforces the bound itself. Thus the overflow of the result never exceeds
+// the bound which later reductions and equality checks rely on.
 func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 	if len(inputs) == 0 {
 		return f.Zero()
@@ -216,7 +226,29 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 			nbLimbs = len(inputs[i].Limbs)
 		}
 	}
-	addOverflow := bits.Len(uint(len(inputs)))
+	addOverflow := uint(bits.Len(uint(len(inputs))))
+	if overflow+addOverflow > f.maxOverflow() && addOverflow <= f.maxOverflow() {
+		// reduce the inputs which do not leave room for the additions. We
+		// copy the slice to not mutate the caller's inputs.
+		reduced := make([]*Element[T], len(inputs))
+		overflow, nbLimbs = 0, 0
+		for i := range inputs {
+			reduced[i] = inputs[i]
+			if inputs[i].overflow+addOverflow > f.maxOverflow() {
+				reduced[i] = f.Reduce(inputs[i])
+			}
+			overflow = max(overflow, reduced[i].overflow)
+			nbLimbs = max(nbLimbs, len(reduced[i].Limbs))
+		}
+		inputs = reduced
+	}
+	if overflow+addOverflow > f.maxOverflow() {
+		// even reduced inputs leave no room for the additions (very many
+		// inputs or a small native field). Split the sum in halves and combine
+		// them with [Field.Add], which reduces the operands as needed.
+		h := len(inputs) / 2
+		return f.Add(f.Sum(inputs[:h]...), f.Sum(inputs[h:]...))
+	}
 	limbs := make([]frontend.Variable, nbLimbs)
 	for i := range limbs {
 		limbs[i] = 0
@@ -227,7 +259,7 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 		}
 	}
 	profile.RecordOperation("emulated.Sum", nbLimbs)
-	return f.newInternalElement(limbs, overflow+uint(addOverflow))
+	return f.newInternalElement(limbs, overflow+addOverflow)
 }
 
 // Sub subtracts b from a and returns it. Reduces locally if wouldn't fit into
