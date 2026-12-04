@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
@@ -614,4 +615,65 @@ func TestSmallFieldMaliciousHintRejected(t *testing.T) {
 		test.NoTestEngine(), // test engine doesn't replace hints
 		test.WithSolverOpts(solver.OverrideHint(solver.GetHintID(smallMulHint), maliciousSmallMulHint)), // replace with malicious hint
 	)
+}
+
+// smallNoWrapCircuit forces the overflow of X before reducing it or checking
+// it for zero in the small field mode.
+type smallNoWrapCircuit[T FieldParams] struct {
+	X         Element[T]
+	overflow  uint // forced overflow, maxOverflow if 0
+	checkZero bool
+}
+
+func (c *smallNoWrapCircuit[T]) Define(api frontend.API) error {
+	f, err := NewField[T](api)
+	if err != nil {
+		return err
+	}
+	if !f.useSmallFieldOptimization() {
+		return fmt.Errorf("small field optimization not used")
+	}
+	f.enforceWidthConditional(&c.X)
+	overflow := c.overflow
+	if overflow == 0 {
+		overflow = f.maxOverflow()
+	}
+	e := f.newInternalElement(c.X.Limbs, overflow)
+	if c.checkZero {
+		f.checkZero(e, nil)
+	} else {
+		f.AssertIsEqual(f.Reduce(e), &c.X)
+	}
+	return nil
+}
+
+func testSmallNoWrap[T FieldParams](t *testing.T, native *big.Int) {
+	for _, checkZero := range []bool{false, true} {
+		var x *big.Int
+		if checkZero {
+			x = big.NewInt(0)
+		} else {
+			x = randEmulated[T]()
+		}
+		witness := &smallNoWrapCircuit[T]{X: ValueOf[T](x)}
+		// elements within the maximal overflow are accepted
+		if err := test.IsSolved(&smallNoWrapCircuit[T]{checkZero: checkZero}, witness, native); err != nil {
+			t.Errorf("checkZero=%t, max overflow: %v", checkZero, err)
+		}
+		// elements whose check could wrap around the native modulus are refused
+		err := test.IsSolved(&smallNoWrapCircuit[T]{checkZero: checkZero, overflow: uint(native.BitLen())}, witness, native)
+		if err == nil || !strings.Contains(err.Error(), "exceeds soundness limit") {
+			t.Errorf("checkZero=%t, large overflow: expected soundness limit error, got %v", checkZero, err)
+		}
+	}
+}
+
+// TestSmallFieldNoWrapGuard checks that the small field multiplication and
+// zero checks refuse inputs whose overflow allows wrap-around in the native
+// field, and accept inputs within the maximal overflow.
+func TestSmallFieldNoWrapGuard(t *testing.T) {
+	t.Run("Goldilocks/BN254", func(t *testing.T) { testSmallNoWrap[emparams.Goldilocks](t, ecc.BN254.ScalarField()) })
+	t.Run("Goldilocks/BLS12-377", func(t *testing.T) { testSmallNoWrap[emparams.Goldilocks](t, ecc.BLS12_377.ScalarField()) })
+	t.Run("BabyBear/BN254", func(t *testing.T) { testSmallNoWrap[emparams.BabyBear](t, ecc.BN254.ScalarField()) })
+	t.Run("KoalaBear/BLS12-377", func(t *testing.T) { testSmallNoWrap[emparams.KoalaBear](t, ecc.BLS12_377.ScalarField()) })
 }
