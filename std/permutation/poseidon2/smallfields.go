@@ -5,6 +5,8 @@ import (
 	"math/big"
 
 	"github.com/consensys/gnark-crypto/ecc"
+	"github.com/consensys/gnark-crypto/field/koalabear"
+	poseidonkoalabear "github.com/consensys/gnark-crypto/field/koalabear/poseidon2"
 	"github.com/consensys/gnark-crypto/field/mamabear"
 	poseidonmamabear "github.com/consensys/gnark-crypto/field/mamabear/poseidon2"
 	"github.com/consensys/gnark/internal/utils"
@@ -22,6 +24,9 @@ func GetDefaultParametersForField(modulus *big.Int) (Parameters, error) {
 	}
 	if modulus.Cmp(mamabear.Modulus()) == 0 {
 		return mamabearParameters()
+	}
+	if modulus.Cmp(koalabear.Modulus()) == 0 {
+		return koalabearParameters()
 	}
 	return Parameters{}, fmt.Errorf("field %s not supported", modulus)
 }
@@ -65,6 +70,56 @@ func mamabearParameters() (Parameters, error) {
 		}
 	}
 	return res, nil
+}
+
+// koalabearParameters builds the in-circuit parameters from gnark-crypto's
+// koalabear Poseidon2 defaults: width 16, 6 full rounds, 21 partial rounds and a
+// degree-3 S-box. As for mamabear, everything is read off the gnark-crypto
+// parameters.
+func koalabearParameters() (Parameters, error) {
+	p := poseidonkoalabear.GetDefaultParameters()
+
+	diagM1, err := diagM1Of(koalabearElementsToBigInts(p.InternalMatrix()), koalabear.Modulus())
+	if err != nil {
+		return Parameters{}, fmt.Errorf("koalabear poseidon2: internal matrix: %w", err)
+	}
+	externalMatrix, err := externalMatrixOf(koalabearElementsToBigInts(p.ExternalMatrix()))
+	if err != nil {
+		return Parameters{}, fmt.Errorf("koalabear poseidon2: external matrix: %w", err)
+	}
+
+	res := Parameters{
+		Width:           p.Width,
+		DegreeSBox:      poseidonkoalabear.DegreeSBox(),
+		NbFullRounds:    p.NbFullRounds,
+		NbPartialRounds: p.NbPartialRounds,
+		RoundKeys:       make([][]big.Int, len(p.RoundKeys)),
+		DiagM1:          diagM1,
+		ExternalMatrix:  externalMatrix,
+	}
+	if res.Width != len(res.DiagM1) {
+		return Parameters{}, fmt.Errorf("koalabear poseidon2: width %d does not match the %d diagonal entries", res.Width, len(res.DiagM1))
+	}
+	for i := range res.RoundKeys {
+		res.RoundKeys[i] = make([]big.Int, len(p.RoundKeys[i]))
+		for j := range res.RoundKeys[i] {
+			p.RoundKeys[i][j].BigInt(&res.RoundKeys[i][j])
+		}
+	}
+	return res, nil
+}
+
+// koalabearElementsToBigInts converts a matrix of koalabear elements to big
+// integers.
+func koalabearElementsToBigInts(m [][]koalabear.Element) [][]big.Int {
+	res := make([][]big.Int, len(m))
+	for i := range m {
+		res[i] = make([]big.Int, len(m[i]))
+		for j := range m[i] {
+			m[i][j].BigInt(&res[i][j])
+		}
+	}
+	return res
 }
 
 // elementsToBigInts converts a matrix of mamabear elements to big integers.
