@@ -497,7 +497,13 @@ func (v *Verifier[FR, G1El, G2El, GTEl]) FoldProofsMultiPoint(digests []Commitme
 	if err != nil {
 		return nil, nil, fmt.Errorf("fold quotients: %w", err)
 	}
-	foldedQuotients = v.curve.Add(foldedQuotients, quotients[0])
+	// The sums in this method and in [Verifier.fold] use complete addition. Their
+	// operands come from the proof, or are MSMs of them, so they can be equal,
+	// opposite or (0,0), which the incomplete Add does not handle. With the
+	// inputs in G1 ∪ {(0,0)} (asserted by BatchVerifyMultiPoints) and complete
+	// MSMs, AddUnified returns the exact group sum, so the folded points are in
+	// G1 ∪ {(0,0)} too.
+	foldedQuotients = v.curve.AddUnified(foldedQuotients, quotients[0])
 	foldedPointsQuotients, err := v.curve.MultiScalarMul(quotients, randomPointNumbers)
 	if err != nil {
 		return nil, nil, fmt.Errorf("fold point quotients: %w", err)
@@ -523,11 +529,11 @@ func (v *Verifier[FR, G1El, G2El, GTEl]) FoldProofsMultiPoint(digests []Commitme
 	// compute foldedDigests = ∑ᵢλᵢ[fᵢ(α)]G₁ - [∑ᵢλᵢfᵢ(aᵢ)]G₁
 	tmp := v.curve.Neg(foldedEvalsCommit)
 	var foldedDigest *G1El
-	foldedDigest = v.curve.Add(&foldedDigests.G1El, tmp)
+	foldedDigest = v.curve.AddUnified(&foldedDigests.G1El, tmp)
 
 	// ∑ᵢλᵢ[f_i(α)]G₁ - [∑ᵢλᵢfᵢ(aᵢ)]G₁ + ∑ᵢλᵢ[p_i]([Hᵢ(α)]G₁)
 	// = [∑ᵢλᵢf_i(α) - ∑ᵢλᵢfᵢ(aᵢ) + ∑ᵢλᵢpᵢHᵢ(α)]G₁
-	foldedDigest = v.curve.Add(foldedDigest, foldedPointsQuotients)
+	foldedDigest = v.curve.AddUnified(foldedDigest, foldedPointsQuotients)
 
 	// -∑ᵢλᵢ[Qᵢ(α)]G₁
 	// foldedQuotients.Neg(&foldedQuotients)
@@ -607,7 +613,8 @@ func (v *Verifier[FR, G1El, G2El, GTEl]) FoldProof(digests []Commitment[G1El], b
 	if err != nil {
 		return retP, retC, fmt.Errorf("multi scalar mul: %w", err)
 	}
-	foldedDigests = v.curve.Add(foldedDigests, digestsP[0])
+	// complete addition: digestsP[0] may be (0,0) (zero polynomial)
+	foldedDigests = v.curve.AddUnified(foldedDigests, digestsP[0])
 
 	foldedEvaluations := &batchOpeningProof.ClaimedValues[0]
 	for i := 1; i < nbDigests; i++ {
@@ -683,7 +690,8 @@ func (v *Verifier[FR, G1El, G2El, GTEl]) fold(digests []Commitment[G1El], fai []
 	if err != nil {
 		return Commitment[G1El]{}, nil, fmt.Errorf("fold digests: %w", err)
 	}
-	foldedDigest = v.curve.Add(foldedDigest, digestPoints[0])
+	// complete addition: see FoldProofsMultiPoint
+	foldedDigest = v.curve.AddUnified(foldedDigest, digestPoints[0])
 
 	// folding done
 	return Commitment[G1El]{

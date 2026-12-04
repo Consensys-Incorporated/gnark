@@ -974,7 +974,11 @@ func (v *Verifier[FR, G1El, G2El, GtEl]) PrepareVerification(vk VerifyingKey[FR,
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("folded H: %w", err)
 	}
-	foldedH = v.curve.Add(foldedH, &proof.H[0].G1El)
+	// Complete addition: H₀, H₁, H₂ may be (0,0) or equal, which the
+	// incomplete Add does not handle. With H in G1 ∪ {(0,0)}, AddUnified keeps
+	// foldedH in G1 ∪ {(0,0)}, as required by the MSM below, which skips the
+	// subgroup check.
+	foldedH = v.curve.AddUnified(foldedH, &proof.H[0].G1El)
 
 	points := make([]*G1El, len(proof.Bsb22Commitments))
 	for i := range proof.Bsb22Commitments {
