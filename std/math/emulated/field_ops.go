@@ -202,7 +202,8 @@ func (f *Field[T]) add(a, b *Element[T], nextOverflow uint) *Element[T] {
 //
 // Every limb of an input with overflow o is less than 2^(BitsPerLimb+o), so
 // the limbs of the sum of n inputs are less than
-// 2^(BitsPerLimb+maxOverflow_i+bits.Len(n)). If this would exceed the maximal
+// n*2^(BitsPerLimb+maxOverflow_i) <= 2^(BitsPerLimb+maxOverflow_i+ceil(log2(n))),
+// where ceil(log2(n)) = bits.Len(n-1). If this would exceed the maximal
 // allowed overflow, then Sum first reduces the inputs whose overflow is too
 // large. If even the reduced inputs leave no room for the n additions, then
 // it splits the sum in two halves and combines them with [Field.Add], which
@@ -226,7 +227,7 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 			nbLimbs = len(inputs[i].Limbs)
 		}
 	}
-	addOverflow := uint(bits.Len(uint(len(inputs))))
+	addOverflow := uint(bits.Len(uint(len(inputs) - 1)))
 	if overflow+addOverflow > f.maxOverflow() && addOverflow <= f.maxOverflow() {
 		// reduce the inputs which do not leave room for the additions. We
 		// copy the slice to not mutate the caller's inputs.

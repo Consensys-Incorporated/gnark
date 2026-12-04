@@ -255,3 +255,38 @@ func TestRegressionSumOverflowHint(t *testing.T) {
 	err = test.IsSolved(circuit, invalid, native, test.WithReplacementHint(solver.GetHintID(smallMulHint), wrongHint))
 	assert.Error(err, "wrong witness with wrong hint")
 }
+
+// sumOverflowValueCircuit checks the overflow of the result of Sum: the sum of
+// n inputs with overflow o has overflow o+ceil(log2(n)), and in particular the
+// sum of two inputs has the same overflow as [Field.Add].
+type sumOverflowValueCircuit[T FieldParams] struct {
+	X Element[T]
+}
+
+func (c *sumOverflowValueCircuit[T]) Define(api frontend.API) error {
+	f, err := NewField[T](api)
+	if err != nil {
+		return err
+	}
+	x := f.Add(&c.X, &c.X) // overflow 1
+	for n, expected := range map[int]uint{2: 1, 3: 2, 4: 2, 5: 3, 8: 3, 9: 4, 1024: 10, 1025: 11} {
+		inputs := make([]*Element[T], n)
+		for i := range inputs {
+			inputs[i] = x
+		}
+		if got := f.Sum(inputs...).overflow; got != x.overflow+expected {
+			return fmt.Errorf("n=%d: overflow %d, expected %d", n, got, x.overflow+expected)
+		}
+	}
+	if s, a := f.Sum(x, x), f.Add(x, x); s.overflow != a.overflow {
+		return fmt.Errorf("Sum(x, x) overflow %d != Add(x, x) overflow %d", s.overflow, a.overflow)
+	}
+	return nil
+}
+
+func TestSumOverflowValue(t *testing.T) {
+	err := test.IsSolved(&sumOverflowValueCircuit[Secp256k1Fp]{}, &sumOverflowValueCircuit[Secp256k1Fp]{X: ValueOf[Secp256k1Fp](3)}, ecc.BN254.ScalarField())
+	if err != nil {
+		t.Fatal(err)
+	}
+}
