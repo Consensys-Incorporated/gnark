@@ -171,6 +171,28 @@ func TestVariableExp(t *testing.T) {
 	assert.NoError(err)
 }
 
+// TestVariableExpAllOnesExponent checks that a witness exponent equal to the
+// emulation modulus 2^512-1 is used as an integer and not reduced to zero.
+func TestVariableExpAllOnesExponent(t *testing.T) {
+	assert := test.NewAssert(t)
+	modulus := big.NewInt(7)
+	base := big.NewInt(3)
+	exp := emparams.Mod1e512{}.Modulus()
+	expected := new(big.Int).Exp(base, exp, modulus) // 6
+	circuit := &variableExp[emparams.Mod1e512]{}
+	solve := func(expected *big.Int) error {
+		return test.IsSolved(circuit, &variableExp[emparams.Mod1e512]{
+			Modulus:  ValueOf[emparams.Mod1e512](modulus),
+			Base:     ValueOf[emparams.Mod1e512](base),
+			Exp:      ValueOf[emparams.Mod1e512](exp),
+			Expected: ValueOf[emparams.Mod1e512](expected),
+		}, ecc.BLS12_377.ScalarField())
+	}
+	assert.NoError(solve(expected))
+	// result for exponent 0
+	assert.Error(solve(big.NewInt(1)))
+}
+
 // variableExpConstZeroBase exercises [Field.ModExp] with a *structurally
 // constant* zero base, i.e. the compile-time zero element returned by
 // [Field.Zero] which carries no limbs at all. This is the input which takes the

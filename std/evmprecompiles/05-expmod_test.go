@@ -57,9 +57,14 @@ func TestRandomInstance(t *testing.T) {
 	}
 	for _, bits := range expBits {
 		assert.Run(func(assert *test.Assert) {
-			modulus := new(big.Int).Lsh(big.NewInt(1), uint(bits))
-			base, _ := rand.Int(rand.Reader, modulus)
-			exp, _ := rand.Int(rand.Reader, modulus)
+			// random modulus of exactly `bits` bits. The inputs are taken
+			// below 2^bits: 1<<bits itself is not representable in the
+			// parameter type and would be reduced to 1.
+			bound := new(big.Int).Lsh(big.NewInt(1), uint(bits))
+			modulus, _ := rand.Int(rand.Reader, bound)
+			modulus.SetBit(modulus, bits-1, 1)
+			base, _ := rand.Int(rand.Reader, bound)
+			exp, _ := rand.Int(rand.Reader, bound)
 			res := new(big.Int).Exp(base, exp, modulus)
 			err := testInstance(false, base, exp, modulus, res)
 			assert.NoError(err)

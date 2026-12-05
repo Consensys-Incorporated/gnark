@@ -1,0 +1,86 @@
+package evmprecompiles
+
+import (
+	"math/big"
+	"testing"
+
+	"github.com/consensys/gnark-crypto/ecc"
+	"github.com/consensys/gnark/frontend"
+	"github.com/consensys/gnark/std/math/emulated"
+	"github.com/consensys/gnark/std/math/emulated/emparams"
+	"github.com/consensys/gnark/test"
+)
+
+// expmodGenericCircuit checks [Expmod] over an arbitrary parameter type.
+type expmodGenericCircuit[P emulated.FieldParams] struct {
+	Base, Exp, Mod, Result emulated.Element[P]
+}
+
+func (c *expmodGenericCircuit[P]) Define(api frontend.API) error {
+	f, err := emulated.NewField[P](api)
+	if err != nil {
+		return err
+	}
+	res := Expmod(api, &c.Base, &c.Exp, &c.Mod)
+	// the result is canonical (smaller than the modulus, which itself is at
+	// most 2^N-1), so equality in the emulated field is integer equality.
+	f.AssertIsEqual(res, &c.Result)
+	return nil
+}
+
+func solveExpmodGeneric[P emulated.FieldParams](base, exp, mod, result *big.Int) error {
+	return test.IsSolved(&expmodGenericCircuit[P]{}, &expmodGenericCircuit[P]{
+		Base:   emulated.ValueOf[P](base),
+		Exp:    emulated.ValueOf[P](exp),
+		Mod:    emulated.ValueOf[P](mod),
+		Result: emulated.ValueOf[P](result),
+	}, ecc.BLS12_377.ScalarField())
+}
+
+func allOnes(bits int) *big.Int {
+	return new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), uint(bits)), big.NewInt(1))
+}
+
+// runExpmodAllOnes checks that [Expmod] evaluates inputs equal to 2^N-1, where
+// N is the bit width of the parameter type, as integers. The value 2^N-1 is the
+// emulation modulus of the parameter type, but it is a valid MODEXP input (N/8
+// bytes of 0xff) for the base, the exponent and the modulus.
+func runExpmodAllOnes[P emulated.FieldParams](t *testing.T, bits int) {
+	assert := test.NewAssert(t)
+	ones := allOnes(bits)
+	testCases := []struct {
+		name           string
+		base, exp, mod *big.Int
+	}{
+		{"modulus", big.NewInt(3), big.NewInt(5), ones},
+		{"exponent", big.NewInt(3), ones, big.NewInt(7)},
+		{"base", ones, big.NewInt(5), big.NewInt(1000003)},
+		{"all", ones, ones, ones},
+		{"exponent-modulus", big.NewInt(3), ones, ones},
+	}
+	for _, tc := range testCases {
+		assert.Run(func(assert *test.Assert) {
+			want := new(big.Int).Exp(tc.base, tc.exp, tc.mod)
+			assert.NoError(solveExpmodGeneric[P](tc.base, tc.exp, tc.mod, want), "correct result must be accepted")
+			// the value obtained when 2^N-1 is taken as 0: either the result
+			// forced to zero (modulus) or the power for exponent zero.
+			for _, wrong := range []*big.Int{big.NewInt(0), big.NewInt(1)} {
+				if wrong.Cmp(want) == 0 {
+					continue
+				}
+				assert.Error(solveExpmodGeneric[P](tc.base, tc.exp, tc.mod, wrong), "result %s must be rejected", wrong)
+			}
+		}, tc.name)
+	}
+}
+
+func TestExpmodAllOnesInputs(t *testing.T) {
+	t.Run("256", func(t *testing.T) { runExpmodAllOnes[emparams.Mod1e256](t, 256) })
+	t.Run("512", func(t *testing.T) { runExpmodAllOnes[emparams.Mod1e512](t, 512) })
+	t.Run("4096", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("skipping 4096-bit cases in short mode")
+		}
+		runExpmodAllOnes[emparams.Mod1e4096](t, 4096)
+	})
+}

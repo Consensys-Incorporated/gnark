@@ -183,7 +183,17 @@ func (f *Field[T]) ModAssertIsEqual(a, b *Element[T], modulus *Element[T]) {
 // compile time - the carry bounds for the multiplication check are derived from
 // the limb width of the modulus, and we do not reduce it implicitly as that
 // would silently change the modulus whenever it does not fit T. If reducing it
-// is intended, wrap it in [Field.ReduceStrict] explicitly.
+// is intended, wrap it in [Field.ReduceStrict] explicitly. A witness modulus
+// equal to the modulus represented by T (e.g. 2^4096-1 for
+// [emparams.Mod1e4096]) is supported: the multiplication checks are integer
+// identities which do not rely on modulus < T's modulus. A constant modulus
+// equal to T's modulus is rejected at compile time.
+//
+// The exponent is taken as an integer. A witness (or user-constructed)
+// exponent is decomposed into bits as is, so any value in [0, 2^N) where N is
+// the bit width of T, including T's modulus itself, is supported. An exponent
+// returned by another [Field] method is only determined modulo T's modulus and
+// is strictly reduced first, i.e. its canonical representative is used.
 //
 // The implementation uses windowed exponentiation with window size 4, which
 // reduces the number of multiplications compared to binary square-and-multiply.
@@ -222,11 +232,23 @@ func (f *Field[T]) ModExp(base, exp, modulus *Element[T]) *Element[T] {
 		table[i] = f.ModMul(table[i-1], base, modulus)
 	}
 
-	// Get exponent bits (LSB first). The exponent is reduced strictly first:
-	// ToBits decomposes the raw limb value, so a non-canonical representation
-	// (exp vs exp+p, both valid post-Reduce) would decompose to different bits
-	// and produce a different result for the same in-circuit exponent value.
-	expBts := f.ToBits(f.ReduceStrict(exp))
+	// Get exponent bits (LSB first). ToBits decomposes the raw limb value.
+	//
+	// For a witness or user-constructed exponent (not returned by a Field
+	// method, no overflow) the limbs are range-checked to BitsPerLimb inside
+	// ToBits, so they fix the exponent as an integer in [0, 2^(nbLimbs·bpl)).
+	// We decompose it as is: reducing it modulo T's modulus would change the
+	// exponent when it is equal to T's modulus (2^N-1 for [emparams.Mod1e4096]
+	// and similar), which is a valid integer exponent.
+	//
+	// An exponent computed in-circuit is only determined modulo T's modulus
+	// (exp and exp+p are both valid representations), so it is reduced
+	// strictly first to make the bits unique.
+	expRed := exp
+	if exp.internal || exp.overflow != 0 {
+		expRed = f.ReduceStrict(exp)
+	}
+	expBts := f.ToBits(expRed)
 	n := len(expBts)
 
 	// Pad to multiple of windowSize
