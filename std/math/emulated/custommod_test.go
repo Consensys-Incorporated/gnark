@@ -171,6 +171,28 @@ func TestVariableExp(t *testing.T) {
 	assert.NoError(err)
 }
 
+// TestVariableExpAllOnesExponent checks that a witness exponent equal to the
+// emulation modulus 2^512-1 is used as an integer and not reduced to zero.
+func TestVariableExpAllOnesExponent(t *testing.T) {
+	assert := test.NewAssert(t)
+	modulus := big.NewInt(7)
+	base := big.NewInt(3)
+	exp := emparams.Mod1e512{}.Modulus()
+	expected := new(big.Int).Exp(base, exp, modulus) // 6
+	circuit := &variableExp[emparams.Mod1e512]{}
+	solve := func(expected *big.Int) error {
+		return test.IsSolved(circuit, &variableExp[emparams.Mod1e512]{
+			Modulus:  ValueOf[emparams.Mod1e512](modulus),
+			Base:     ValueOf[emparams.Mod1e512](base),
+			Exp:      ValueOf[emparams.Mod1e512](exp),
+			Expected: ValueOf[emparams.Mod1e512](expected),
+		}, ecc.BLS12_377.ScalarField())
+	}
+	assert.NoError(solve(expected))
+	// result for exponent 0
+	assert.Error(solve(big.NewInt(1)))
+}
+
 // variableExpConstZeroBase exercises [Field.ModExp] with a *structurally
 // constant* zero base, i.e. the compile-time zero element returned by
 // [Field.Zero] which carries no limbs at all. This is the input which takes the
@@ -491,4 +513,68 @@ func TestConstantZeroModulusRejected(t *testing.T) {
 	_, err := frontend.Compile(bn254ScalarField(), r1cs.NewBuilder, &constZeroModulusCircuit[emparams.Mod1e256]{})
 	assert.Error(err)
 	assert.Contains(err.Error(), "variable modulus must be non-zero")
+}
+
+// allOnesModulusCircuit runs the variable-modulus methods with a modulus equal
+// to the emulation modulus of T (2^256-1 for [emparams.Mod1e256]), given
+// either as a witness or as an in-circuit constant.
+type allOnesModulusCircuit[T FieldParams] struct {
+	Modulus             Element[T]
+	A, B                Element[T]
+	Product, Sum, Power Element[T]
+	constModulus        bool
+}
+
+func (c *allOnesModulusCircuit[T]) Define(api frontend.API) error {
+	f, err := NewField[T](api)
+	if err != nil {
+		return fmt.Errorf("new variable modulus: %w", err)
+	}
+	modulus := &c.Modulus
+	if c.constModulus {
+		var fp T
+		m := ValueOf[T](fp.Modulus())
+		modulus = &m
+	}
+	f.ModAssertIsEqual(f.ModMul(&c.A, &c.B, modulus), &c.Product, modulus)
+	f.ModAssertIsEqual(f.ModAdd(&c.A, &c.B, modulus), &c.Sum, modulus)
+	// ModExp returns the canonical residue, which is smaller than the modulus,
+	// so the comparison in T is an integer comparison.
+	f.AssertIsEqual(f.ModExp(&c.A, &c.B, modulus), &c.Power)
+	return nil
+}
+
+func TestVariableModulusAllOnes(t *testing.T) {
+	assert := test.NewAssert(t)
+	modulus := emparams.Mod1e256{}.Modulus()
+	a, _ := rand.Int(rand.Reader, modulus)
+	b, _ := rand.Int(rand.Reader, modulus)
+	product := new(big.Int).Mul(a, b)
+	product.Mod(product, modulus)
+	sum := new(big.Int).Add(a, b)
+	sum.Mod(sum, modulus)
+	power := new(big.Int).Exp(a, b, modulus)
+	assign := func(power *big.Int) *allOnesModulusCircuit[emparams.Mod1e256] {
+		return &allOnesModulusCircuit[emparams.Mod1e256]{
+			Modulus: ValueOf[emparams.Mod1e256](modulus),
+			A:       ValueOf[emparams.Mod1e256](a),
+			B:       ValueOf[emparams.Mod1e256](b),
+			Product: ValueOf[emparams.Mod1e256](product),
+			Sum:     ValueOf[emparams.Mod1e256](sum),
+			Power:   ValueOf[emparams.Mod1e256](power),
+		}
+	}
+	for _, constModulus := range []bool{false, true} {
+		assert.Run(func(assert *test.Assert) {
+			circuit := &allOnesModulusCircuit[emparams.Mod1e256]{constModulus: constModulus}
+			wrong := new(big.Int).Add(power, big.NewInt(1))
+			// the test engine does not see the in-circuit modulus as a
+			// constant, so also compile the circuit to cover the compile-time
+			// checks on a constant modulus.
+			assert.NoError(test.IsSolved(circuit, assign(power), ecc.BLS12_377.ScalarField()))
+			assert.Error(test.IsSolved(circuit, assign(wrong), ecc.BLS12_377.ScalarField()))
+			assert.NoError(solveCircuit(t, circuit, assign(power)))
+			assert.Error(solveCircuit(t, circuit, assign(wrong)))
+		}, fmt.Sprintf("const=%t", constModulus))
+	}
 }
