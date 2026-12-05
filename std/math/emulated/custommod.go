@@ -17,8 +17,9 @@ import (
 // NB! circuit complexity depends on T rather on the actual length of the modulus.
 //
 // NB! known limitation: the modulus must be a witness or constant element which
-// has not been operated on in-circuit, and must be strictly smaller than the
-// modulus represented by T. Passing an element with non-zero overflow panics at
+// has not been operated on in-circuit, and must fit in the limbs of T, i.e.
+// be at most the modulus represented by T (e.g. 2^4096-1 for
+// [emparams.Mod1e4096]). Passing an element with non-zero overflow panics at
 // compile time - the carry bounds for the multiplication check are derived from
 // the limb width of the modulus, and we do not reduce it implicitly as that
 // would silently change the modulus whenever it does not fit T. If reducing it
@@ -77,8 +78,9 @@ func (f *Field[T]) ModMulCanonical(a, b *Element[T], modulus *Element[T]) *Eleme
 // NB! circuit complexity depends on T rather on the actual length of the modulus.
 //
 // NB! known limitation: the modulus must be a witness or constant element which
-// has not been operated on in-circuit, and must be strictly smaller than the
-// modulus represented by T. Passing an element with non-zero overflow panics at
+// has not been operated on in-circuit, and must fit in the limbs of T, i.e.
+// be at most the modulus represented by T (e.g. 2^4096-1 for
+// [emparams.Mod1e4096]). Passing an element with non-zero overflow panics at
 // compile time - the carry bounds for the multiplication check are derived from
 // the limb width of the modulus, and we do not reduce it implicitly as that
 // would silently change the modulus whenever it does not fit T. If reducing it
@@ -146,8 +148,9 @@ func (f *Field[T]) modSub(a, b *Element[T], modulus *Element[T]) *Element[T] {
 // NB! circuit complexity depends on T rather on the actual length of the modulus.
 //
 // NB! known limitation: the modulus must be a witness or constant element which
-// has not been operated on in-circuit, and must be strictly smaller than the
-// modulus represented by T. Passing an element with non-zero overflow panics at
+// has not been operated on in-circuit, and must fit in the limbs of T, i.e.
+// be at most the modulus represented by T (e.g. 2^4096-1 for
+// [emparams.Mod1e4096]). Passing an element with non-zero overflow panics at
 // compile time - the carry bounds for the multiplication check are derived from
 // the limb width of the modulus, and we do not reduce it implicitly as that
 // would silently change the modulus whenever it does not fit T. If reducing it
@@ -178,16 +181,13 @@ func (f *Field[T]) ModAssertIsEqual(a, b *Element[T], modulus *Element[T]) {
 // NB! circuit complexity depends on T rather on the actual length of the modulus.
 //
 // NB! known limitation: the modulus must be a witness or constant element which
-// has not been operated on in-circuit, and must be strictly smaller than the
-// modulus represented by T. Passing an element with non-zero overflow panics at
+// has not been operated on in-circuit, and must fit in the limbs of T, i.e.
+// be at most the modulus represented by T (e.g. 2^4096-1 for
+// [emparams.Mod1e4096]). Passing an element with non-zero overflow panics at
 // compile time - the carry bounds for the multiplication check are derived from
 // the limb width of the modulus, and we do not reduce it implicitly as that
 // would silently change the modulus whenever it does not fit T. If reducing it
-// is intended, wrap it in [Field.ReduceStrict] explicitly. A witness modulus
-// equal to the modulus represented by T (e.g. 2^4096-1 for
-// [emparams.Mod1e4096]) is supported: the multiplication checks are integer
-// identities which do not rely on modulus < T's modulus. A constant modulus
-// equal to T's modulus is rejected at compile time.
+// is intended, wrap it in [Field.ReduceStrict] explicitly.
 //
 // The exponent is taken as an integer. A witness (or user-constructed)
 // exponent is decomposed into bits as is, so any value in [0, 2^N) where N is
@@ -328,6 +328,12 @@ func (f *Field[T]) ModExp(base, exp, modulus *Element[T]) *Element[T] {
 // it adds the non-zero assertion (a couple of constraints) plus the limb range
 // checks, which are memoized in [Field.constrainedLimbs] and therefore free for
 // any element already used elsewhere in the circuit.
+//
+// A modulus equal to the modulus represented by T (e.g. 2^4096-1 for
+// [emparams.Mod1e4096]) is allowed: the multiplication checks are integer
+// identities over the limbs of the modulus and do not rely on it being smaller
+// than T's modulus, and [Field.assertLessThanModulus] computes modulus-1
+// exactly for it.
 func (f *Field[T]) checkModulus(modulus *Element[T]) {
 	// populate the limbs in case the modulus was constructed in-circuit with
 	// [ValueOf]. No-op for a witness element, which is initialized at witness
@@ -341,8 +347,8 @@ func (f *Field[T]) checkModulus(modulus *Element[T]) {
 		panic("variable modulus must be non-zero")
 	}
 	if value, isConstant := f.constantValue(modulus); isConstant {
-		if value.Cmp(f.fParams.Modulus()) >= 0 {
-			panic(fmt.Sprintf("variable modulus must be smaller than emulation modulus %s", f.fParams.Modulus()))
+		if value.Cmp(f.fParams.Modulus()) > 0 {
+			panic(fmt.Sprintf("variable modulus must be at most emulation modulus %s", f.fParams.Modulus()))
 		}
 		if value.Sign() == 0 {
 			panic("variable modulus must be non-zero")

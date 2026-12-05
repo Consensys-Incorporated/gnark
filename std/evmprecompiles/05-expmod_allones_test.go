@@ -6,6 +6,7 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark/frontend"
+	"github.com/consensys/gnark/frontend/cs/r1cs"
 	"github.com/consensys/gnark/std/math/emulated"
 	"github.com/consensys/gnark/std/math/emulated/emparams"
 	"github.com/consensys/gnark/test"
@@ -83,4 +84,47 @@ func TestExpmodAllOnesInputs(t *testing.T) {
 		}
 		runExpmodAllOnes[emparams.Mod1e4096](t, 4096)
 	})
+}
+
+// expmodConstAllOnesModulusCircuit uses a constant modulus equal to 2^N-1.
+type expmodConstAllOnesModulusCircuit[P emulated.FieldParams] struct {
+	Base, Exp, Result emulated.Element[P]
+}
+
+func (c *expmodConstAllOnesModulusCircuit[P]) Define(api frontend.API) error {
+	f, err := emulated.NewField[P](api)
+	if err != nil {
+		return err
+	}
+	var fp P
+	mod := emulated.ValueOf[P](fp.Modulus())
+	res := Expmod(api, &c.Base, &c.Exp, &mod)
+	f.AssertIsEqual(res, &c.Result)
+	return nil
+}
+
+func TestExpmodConstAllOnesModulus(t *testing.T) {
+	assert := test.NewAssert(t)
+	type P = emparams.Mod1e256
+	base, exp := big.NewInt(3), big.NewInt(5)
+	want := new(big.Int).Exp(base, exp, allOnes(256))
+	// the test engine does not see the in-circuit modulus as a constant, so
+	// compile the circuit to cover the compile-time checks on a constant
+	// modulus.
+	ccs, err := frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder, &expmodConstAllOnesModulusCircuit[P]{})
+	assert.NoError(err)
+	solve := func(result *big.Int) error {
+		w, err := frontend.NewWitness(&expmodConstAllOnesModulusCircuit[P]{
+			Base:   emulated.ValueOf[P](base),
+			Exp:    emulated.ValueOf[P](exp),
+			Result: emulated.ValueOf[P](result),
+		}, ecc.BN254.ScalarField())
+		if err != nil {
+			return err
+		}
+		_, err = ccs.Solve(w)
+		return err
+	}
+	assert.NoError(solve(want))
+	assert.Error(solve(big.NewInt(0)))
 }

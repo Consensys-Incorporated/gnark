@@ -17,10 +17,8 @@ import (
 // modulus is 2^N-1 (e.g. emparams.Mod1e4096 with N = 4096), base, exp and
 // modulus must be witness elements (or elements constructed with
 // [emulated.ValueOf]) holding values in [0, 2^N), i.e. MODEXP inputs of at
-// most N/8 bytes. The value 2^N-1 is supported for all three inputs. A
-// constant modulus equal to 2^N-1 is rejected at compile time, see
-// [emulated.Field.ModExp]. The result is the canonical residue, and 0 when the
-// modulus is 0 or 1.
+// most N/8 bytes. The value 2^N-1 is supported for all three inputs. The result
+// is the canonical residue, and 0 when the modulus is 0 or 1.
 //
 // [MODEXP]: https://github.com/ethereum/execution-specs/blob/master/src/ethereum/cancun/vm/precompiled_contracts/modexp.py
 func Expmod[P emulated.FieldParams](api frontend.API, base, exp, modulus *emulated.Element[P]) *emulated.Element[P] {
