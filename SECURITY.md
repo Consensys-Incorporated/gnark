@@ -6,11 +6,17 @@ This document explains the gnark team's process for handling issues reported and
 
 ## Reporting a Security Bug
 
-All security bugs in gnark distribution should be reported by email to gnark-security-report@consensys.com.
+All security bugs in `gnark` should be reported by email to gnark-security-report@consensys.com. For **critical** vulnerabilities, you may also open a private report via [GitHub Private Vulnerability Reporting](https://github.com/Consensys-Incorporated/gnark/security/advisories/new) in addition to emailing us.
 
-Your email will be acknowledged within 7 days, and you'll be kept up to date with the progress until resolution. Your issue will be fixed or made public within 90 days.
+Before submitting a report, please review our security documentation:
 
-If you have not received a reply to your email within 7 days, please follow up with the gnark team again at gnark-security-report@consensys.com. 
+* [Threat Model](docs/security/threat_model.md) — scope, trust boundaries, severity rubric, and known tradeoffs
+* [Report Guidelines](docs/security/report_guidelines.md) — recommended report structure and reproducer expectations
+* [Patch Guidelines](docs/security/patch_guidelines.md) — guidance for preparing candidate fixes
+
+Your report will be acknowledged within 7 days, and you'll be kept up to date with the progress until resolution. Your issue will be fixed or made public within 90 days.
+
+If you have not received a reply within 7 days, please follow up with the gnark team again at gnark-security-report@consensys.com.
 
 Note that we do not currently run any bug bounty program.
 
@@ -18,45 +24,45 @@ Note that we do not currently run any bug bounty program.
 
 Depending on the nature of your issue, it will be categorized as an issue in the **PUBLIC**, **PRIVATE**, or **URGENT** track.
 
+As a general guide against our [Threat Model](docs/security/threat_model.md) severity rubric: **Low/Medium** issues typically follow the PUBLIC track, **High/Critical** issues follow the PRIVATE track, and actively exploited or ecosystem-wide **Critical** issues follow the URGENT track.
+
 ### PUBLIC
 
-Issues in the **PUBLIC** track affect niche configurations, have very limited impact, or are already widely known.
+Issues in the **PUBLIC** track affect niche configurations, have limited impact, or are already widely known.
 
-**PUBLIC** track issues are fixed on the develop branch, and get backported to the next scheduled minor releases. The release announcement includes details of these issues, but there is no pre-announcement.
+**PUBLIC** track issues are merged directly into `master` as-is. Merging a PUBLIC fix does not imply an immediate minor release; the fix is included in the next regular release.
 
 ### PRIVATE
 
 Issues in the **PRIVATE** track are violations of committed security properties.
 
-**PRIVATE** track issues are fixed in the next scheduled minor releases, and are kept private until then.
-
-Three to seven days before the release, a pre-announcement is sent to [`gnark-announce`] and [@gnark_team], announcing the presence of a security fix in the upcoming releases, and which component in gnark is affected; compiler, constraint system or proof system (but not disclosing any more details).
+**PRIVATE** track issues are fixed in private, merged into `master`, and usually followed by a new minor release (`v0.x`). We do not issue pre-announcements.
 
 ### URGENT
 
 **URGENT** track issues are a threat to the gnark ecosystem's integrity, or are being actively exploited in the wild leading to severe damage.
 
-**URGENT** track issues are fixed in private, and trigger an immediate dedicated security release, possibly with no pre-announcement.
+**URGENT** track issues are fixed in private, merged into `master`, and immediately followed by a minor release and a published [GitHub Security Advisory (GHSA)][advisories] on this repository, with no pre-announcement.
 
 ## Flagging Existing Issues as Security-related
 
-If you believe that an existing issue is security-related, we ask that you send an email to gnark-security-report@consensys.com. The email should include the issue ID and a short description of why it should be handled according to this security policy.
+If you believe that an existing issue is security-related, send an email to gnark-security-report@consensys.com with the issue link and a short description of why it should be handled under this policy.
 
 ## Disclosure Process
 
-The gnark project uses the following disclosure process:
+* Once a security report is received, it is assigned a primary handler to coordinate triage, fixes, and disclosure.
+* The issue is confirmed and affected components (including sibling code paths) are identified.
+* Fixes are merged into `master`. For **PRIVATE** and **URGENT** issues, we typically cut a new minor release (`v0.x`) after merging and publish a repository [GHSA][advisories]. We do not guarantee backports to older minor releases.
 
-* Once the security report is received it is assigned a primary handler. This person coordinates the fix and release process.
-* The issue is confirmed and a list of affected components is determined.
-* Code is audited to find any potential similar problems.
-* Fixes are prepared for the two most recent major releases and the head/master revision. Fixes are prepared for the two most recent major releases and merged to head/master.
-* On the date that the fixes are applied, announcements are sent to [`gnark-announce`] and [@gnark_team].
+This process can take time, especially when coordinating across downstream projects or upstream dependencies. Every effort is made to handle reports promptly and consistently.
 
-This process can take some time, especially when coordination is required with maintainers of other projects. Every effort will be made to handle the bug in as timely a manner as possible, however it's important that we follow the process described above to ensure that disclosures are handled consistently.
+## Receiving Security Updates & Downstream Responsibility
 
-## Receiving Security Updates
+Repository-level [GitHub Security Advisories (GHSAs)][advisories] and [GitHub Releases][releases] are the authoritative sources for security fixes in `gnark`.
 
-The best way to receive security announcements is to subscribe to the [`gnark-announce`] mailing list. Any messages pertaining to a security issue will be prefixed with \[security\].
+* **Downstream dependents and users are solely responsible for tracking repository GHSAs and releases** (for example, by watching this repository on GitHub with **Custom → Releases & Security alerts** enabled, or subscribing to its Atom/RSS feeds) and updating their dependencies promptly.
+* **Do not rely solely on Dependabot alerts:** Dependabot depends on GitHub reviewing and publishing advisories into the global GitHub Advisory Database, which can lag significantly behind repository-level GHSAs.
+* **No pre-announcements or individual notifications:** We do not publish advance pre-announcements and cannot guarantee direct outreach to downstream projects. Any direct notification is strictly best-effort.
 
-[`gnark-announce`]: https://groups.google.com/g/gnark-announce
-[@gnark_team]: https://twitter.com/gnark_team
+[advisories]: https://github.com/Consensys-Incorporated/gnark/security/advisories
+[releases]: https://github.com/Consensys-Incorporated/gnark/releases
