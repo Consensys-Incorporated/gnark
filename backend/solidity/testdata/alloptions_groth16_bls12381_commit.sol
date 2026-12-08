@@ -28,6 +28,7 @@ contract Verifier is IVerifier {
 
     // Addresses of precompiles
     uint256 constant PRECOMPILE_MODEXP = 0x05;
+    uint256 constant PRECOMPILE_BLS12_G1ADD = 0x0b;
     uint256 constant PRECOMPILE_BLS12_G1MSM = 0x0c;
     uint256 constant PRECOMPILE_BLS12_PAIR = 0x0f;
 
@@ -134,59 +135,57 @@ contract Verifier is IVerifier {
         uint256[4] memory commitments
     )
     internal view returns (uint256 x_hi, uint256 x_lo, uint256 y_hi, uint256 y_lo) {
-        // BLS12_G1MSM input: k elements of (G1_point[128 bytes] + scalar[32 bytes]) = k * 160 bytes
-        // Output: one G1 point (128 bytes)
+        // The addition buffer holds the fixed point followed by the result of the MSM.
         bool success = true;
         assembly ("memory-safe") {
             let f := mload(0x40)
-            let s
-            // Element 0: CONSTANT with scalar 1
             mstore(f, CONSTANT_X_HI)
             mstore(add(f, 0x20), CONSTANT_X_LO)
             mstore(add(f, 0x40), CONSTANT_Y_HI)
             mstore(add(f, 0x60), CONSTANT_Y_LO)
-            mstore(add(f, 0x80), 1)
-            // Element 1: PUB_0
-            mstore(add(f, 0xa0), PUB_0_X_HI)
-            mstore(add(f, 0xc0), PUB_0_X_LO)
-            mstore(add(f, 0xe0), PUB_0_Y_HI)
-            mstore(add(f, 0x100), PUB_0_Y_LO)
+            let terms := add(f, 0x80)
+            let s
+            // Element 0: PUB_0
+            mstore(add(terms, 0x0), PUB_0_X_HI)
+            mstore(add(terms, 0x20), PUB_0_X_LO)
+            mstore(add(terms, 0x40), PUB_0_Y_HI)
+            mstore(add(terms, 0x60), PUB_0_Y_LO)
             s := calldataload(input)
-            mstore(add(f, 0x120), s)
+            mstore(add(terms, 0x80), s)
             success := and(success, lt(s, R))
-            // Element 2: PUB_1
-            mstore(add(f, 0x140), PUB_1_X_HI)
-            mstore(add(f, 0x160), PUB_1_X_LO)
-            mstore(add(f, 0x180), PUB_1_Y_HI)
-            mstore(add(f, 0x1a0), PUB_1_Y_LO)
+            // Element 1: PUB_1
+            mstore(add(terms, 0xa0), PUB_1_X_HI)
+            mstore(add(terms, 0xc0), PUB_1_X_LO)
+            mstore(add(terms, 0xe0), PUB_1_Y_HI)
+            mstore(add(terms, 0x100), PUB_1_Y_LO)
             s := calldataload(add(input, 0x20))
-            mstore(add(f, 0x1c0), s)
+            mstore(add(terms, 0x120), s)
             success := and(success, lt(s, R))
-            // Element 3: PUB_2
-            mstore(add(f, 0x1e0), PUB_2_X_HI)
-            mstore(add(f, 0x200), PUB_2_X_LO)
-            mstore(add(f, 0x220), PUB_2_Y_HI)
-            mstore(add(f, 0x240), PUB_2_Y_LO)
+            // Element 2: PUB_2
+            mstore(add(terms, 0x140), PUB_2_X_HI)
+            mstore(add(terms, 0x160), PUB_2_X_LO)
+            mstore(add(terms, 0x180), PUB_2_Y_HI)
+            mstore(add(terms, 0x1a0), PUB_2_Y_LO)
             s := calldataload(add(input, 0x40))
-            mstore(add(f, 0x260), s)
+            mstore(add(terms, 0x1c0), s)
             success := and(success, lt(s, R))
-            // Element 4: PUB_3
-            mstore(add(f, 0x280), PUB_3_X_HI)
-            mstore(add(f, 0x2a0), PUB_3_X_LO)
-            mstore(add(f, 0x2c0), PUB_3_Y_HI)
-            mstore(add(f, 0x2e0), PUB_3_Y_LO)
+            // Element 3: PUB_3
+            mstore(add(terms, 0x1e0), PUB_3_X_HI)
+            mstore(add(terms, 0x200), PUB_3_X_LO)
+            mstore(add(terms, 0x220), PUB_3_Y_HI)
+            mstore(add(terms, 0x240), PUB_3_Y_LO)
             s := mload(publicCommitments)
-            mstore(add(f, 0x300), s)
+            mstore(add(terms, 0x260), s)
             success := and(success, lt(s, R))
-            // Add commitment G1 points with scalar 1
-            // Commitments are stored in memory as padded 128-byte G1 points (4 uint256 each)
-            mstore(add(f, 0x320), mload(add(commitments, 0x0)))
-            mstore(add(f, 0x340), mload(add(commitments, 0x20)))
-            mstore(add(f, 0x360), mload(add(commitments, 0x40)))
-            mstore(add(f, 0x380), mload(add(commitments, 0x60)))
-            mstore(add(f, 0x3a0), 1)
 
-            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1MSM, f, 0x3c0, f, 0x80))
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1MSM, terms, 0x280, terms, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1ADD, f, 0x100, f, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
+            // verifyProof has already subgroup-checked this commitment in the Pedersen pairing.
+            mcopy(add(f, 0x80), commitments, 0x80)
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1ADD, f, 0x100, f, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
 
             x_hi := mload(f)
             x_lo := mload(add(f, 0x20))
@@ -277,7 +276,7 @@ contract Verifier is IVerifier {
 
             // BLS12_PAIR: 2 pairs × 384 bytes = 768 bytes
             success := staticcall(gas(), PRECOMPILE_BLS12_PAIR, f, 0x300, f, 0x20)
-            success := and(success, mload(f))
+            success := and(success, and(eq(returndatasize(), 0x20), eq(mload(f), 1)))
         }
         if (!success) {
             revert CommitmentInvalid();
