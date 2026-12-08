@@ -54,6 +54,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
 
     // Addresses of precompiles
     uint256 constant PRECOMPILE_MODEXP = 0x05;
+    uint256 constant PRECOMPILE_BLS12_G1ADD = 0x0b;
     uint256 constant PRECOMPILE_BLS12_G1MSM = 0x0c;
     uint256 constant PRECOMPILE_BLS12_PAIR = 0x0f;
 
@@ -165,24 +166,23 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     )
     {{- end }}
     internal view returns (uint256 x_hi, uint256 x_lo, uint256 y_hi, uint256 y_lo) {
-        // BLS12_G1MSM input: k elements of (G1_point[128 bytes] + scalar[32 bytes]) = k * 160 bytes
-        // Output: one G1 point (128 bytes)
+        // The addition buffer holds the fixed point followed by the result of the MSM.
         bool success = true;
         assembly ("memory-safe") {
             let f := mload(0x40)
-            let s
-            // Element 0: CONSTANT with scalar 1
             mstore(f, CONSTANT_X_HI)
             mstore(add(f, 0x20), CONSTANT_X_LO)
             mstore(add(f, 0x40), CONSTANT_Y_HI)
             mstore(add(f, 0x60), CONSTANT_Y_LO)
-            mstore(add(f, 0x80), 1)
+            {{- if gt $numPublic 0 }}
+            let terms := add(f, 0x80)
+            let s
             {{- range $i := intRange $numPublic }}
-            // Element {{ sum $i 1 }}: PUB_{{$i}}
-            mstore(add(f, {{ hex (mul (sum $i 1) 0xa0) }}), PUB_{{$i}}_X_HI)
-            mstore(add(f, {{ hex (sum (mul (sum $i 1) 0xa0) 0x20) }}), PUB_{{$i}}_X_LO)
-            mstore(add(f, {{ hex (sum (mul (sum $i 1) 0xa0) 0x40) }}), PUB_{{$i}}_Y_HI)
-            mstore(add(f, {{ hex (sum (mul (sum $i 1) 0xa0) 0x60) }}), PUB_{{$i}}_Y_LO)
+            // Element {{$i}}: PUB_{{$i}}
+            mstore(add(terms, {{ hex (mul $i 0xa0) }}), PUB_{{$i}}_X_HI)
+            mstore(add(terms, {{ hex (sum (mul $i 0xa0) 0x20) }}), PUB_{{$i}}_X_LO)
+            mstore(add(terms, {{ hex (sum (mul $i 0xa0) 0x40) }}), PUB_{{$i}}_Y_HI)
+            mstore(add(terms, {{ hex (sum (mul $i 0xa0) 0x60) }}), PUB_{{$i}}_Y_LO)
             {{- if lt $i $numWitness }}
             {{- if eq $i 0 }}
             s := calldataload(input)
@@ -196,23 +196,21 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             s := mload(add(publicCommitments, {{ hex (mul 0x20 (sub $i $numWitness)) }}))
             {{- end }}
             {{- end }}
-            mstore(add(f, {{ hex (sum (mul (sum $i 1) 0xa0) 0x80) }}), s)
+            mstore(add(terms, {{ hex (sum (mul $i 0xa0) 0x80) }}), s)
             success := and(success, lt(s, R))
             {{- end }}
 
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1MSM, terms, {{ hex (mul $numPublic 0xa0) }}, terms, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1ADD, f, 0x100, f, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
+            {{- end }}
             {{- if gt $numCommitments 0 }}
-            // Add commitment G1 points with scalar 1
-            // Commitments are stored in memory as padded 128-byte G1 points (4 uint256 each)
-            {{- range $i := intRange $numCommitments }}
-            mstore(add(f, {{ hex (mul (sum $numPublic (sum $i 1)) 0xa0) }}), mload(add(commitments, {{ hex (mul $i 0x80) }})))
-            mstore(add(f, {{ hex (sum (mul (sum $numPublic (sum $i 1)) 0xa0) 0x20) }}), mload(add(commitments, {{ hex (sum (mul $i 0x80) 0x20) }})))
-            mstore(add(f, {{ hex (sum (mul (sum $numPublic (sum $i 1)) 0xa0) 0x40) }}), mload(add(commitments, {{ hex (sum (mul $i 0x80) 0x40) }})))
-            mstore(add(f, {{ hex (sum (mul (sum $numPublic (sum $i 1)) 0xa0) 0x60) }}), mload(add(commitments, {{ hex (sum (mul $i 0x80) 0x60) }})))
-            mstore(add(f, {{ hex (sum (mul (sum $numPublic (sum $i 1)) 0xa0) 0x80) }}), 1)
+            // verifyProof has already subgroup-checked this commitment in the Pedersen pairing.
+            mcopy(add(f, 0x80), commitments, 0x80)
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1ADD, f, 0x100, f, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
             {{- end }}
-            {{- end }}
-
-            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1MSM, f, {{ hex (mul (sum (sum $numPublic 1) $numCommitments) 0xa0) }}, f, 0x80))
 
             x_hi := mload(f)
             x_lo := mload(add(f, 0x20))
@@ -335,7 +333,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
 
             // BLS12_PAIR: 2 pairs × 384 bytes = 768 bytes
             success := staticcall(gas(), PRECOMPILE_BLS12_PAIR, f, 0x300, f, 0x20)
-            success := and(success, mload(f))
+            success := and(success, and(eq(returndatasize(), 0x20), eq(mload(f), 1)))
         }
         if (!success) {
             revert CommitmentInvalid();
