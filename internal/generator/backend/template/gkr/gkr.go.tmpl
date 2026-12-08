@@ -84,6 +84,9 @@ type resources struct {
 	nbVars             int
 	assignment         WireAssignment
 	memPool            polynomial.Pool{{ .ExtensionSuffix }}
+	{{- if .Mixed }}
+	baseMemPool        basePolynomial.Pool // base field slices, for the first round's worker scratch
+	{{- end }}
 	workers            *utils.WorkerPool
 	circuit            Circuit
 	schedule           constraint.GkrProvingSchedule
@@ -93,6 +96,10 @@ type resources struct {
 	consolidated       []bool // the wires of schedule[0], indexed by wire
 	proof              Proof  // the proof being built by Prove or checked by Verify
 }
+
+// cacheBudget is the number of bytes that the working set of a block of instances should fit in, in
+// the round kernels of the sumcheck levels.
+const cacheBudget = 256 << 10
 
 {{ if .Mixed -}}
 // evaluateBase returns the evaluation of the multilinear extension of the base field column col at
@@ -228,6 +235,9 @@ func Prove{{ $typeParams }}(c Circuit, schedule constraint.GkrProvingSchedule, a
 	r := newResources(c, schedule, nbVars, hasher)
 	r.assignment = assignment
 	r.memPool = polynomial.NewPool{{ .ExtensionSuffix }}()
+	{{- if .Mixed }}
+	r.baseMemPool = basePolynomial.NewPool()
+	{{- end }}
 	r.workers = utils.NewWorkerPool()
 	defer r.workers.Stop()
 
