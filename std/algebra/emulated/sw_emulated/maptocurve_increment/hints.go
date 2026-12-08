@@ -250,6 +250,9 @@ func yIncrementSecp256k1(msg *big.Int, emOut []*big.Int) error {
 		y2.Square(&y)
 		rhs.Sub(&y2, &bFp)
 
+		if rhs.CubicResidueSymbol() > 0 {
+			continue
+		}
 		if x.Cbrt(&rhs) == nil {
 			continue
 		}
