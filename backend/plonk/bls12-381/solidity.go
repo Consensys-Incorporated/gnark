@@ -32,15 +32,16 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
   uint256 private constant R_MOD_MINUS_ONE = 52435875175126190479447740508185965837690552500527637822603658699938581184512;
   // Pair the positive folded opening proof with the negation of the second SRS point.
   {{ range $index, $element := .Vk.Kzg.G2 }}
-  {{- if eq $index 1 }}{{ $element = negG2 $element }}{{ end }}
-  uint256 private constant G2_SRS_{{ $index }}_X_0_lo = {{ (fpstr_lo $element.X.A0) }};
-	uint256 private constant G2_SRS_{{ $index }}_X_0_hi = {{ (fpstr_hi $element.X.A0) }};
-  uint256 private constant G2_SRS_{{ $index }}_X_1_lo = {{ (fpstr_lo $element.X.A1) }};
-  uint256 private constant G2_SRS_{{ $index }}_X_1_hi = {{ (fpstr_hi $element.X.A1) }};
-  uint256 private constant G2_SRS_{{ $index }}_Y_0_lo = {{ fpstr_lo $element.Y.A0 }};
-  uint256 private constant G2_SRS_{{ $index }}_Y_0_hi = {{ fpstr_hi $element.Y.A0 }};
-  uint256 private constant G2_SRS_{{ $index }}_Y_1_lo = {{ fpstr_lo $element.Y.A1 }};
-  uint256 private constant G2_SRS_{{ $index }}_Y_1_hi = {{ fpstr_hi $element.Y.A1 }};
+  {{- $name := printf "G2_SRS_%d" $index }}
+  {{- if eq $index 1 }}{{ $element = negG2 $element }}{{ $name = "G2_SRS_1_NEG" }}{{ end }}
+  uint256 private constant {{ $name }}_X_0_lo = {{ (fpstr_lo $element.X.A0) }};
+	uint256 private constant {{ $name }}_X_0_hi = {{ (fpstr_hi $element.X.A0) }};
+  uint256 private constant {{ $name }}_X_1_lo = {{ (fpstr_lo $element.X.A1) }};
+  uint256 private constant {{ $name }}_X_1_hi = {{ (fpstr_hi $element.X.A1) }};
+  uint256 private constant {{ $name }}_Y_0_lo = {{ fpstr_lo $element.Y.A0 }};
+  uint256 private constant {{ $name }}_Y_0_hi = {{ fpstr_hi $element.Y.A0 }};
+  uint256 private constant {{ $name }}_Y_1_lo = {{ fpstr_lo $element.Y.A1 }};
+  uint256 private constant {{ $name }}_Y_1_hi = {{ fpstr_hi $element.Y.A1 }};
   {{ end }}
   uint256 private constant G1_SRS_X_lo = {{ fpstr_lo .Vk.Kzg.G1.X }};
 	uint256 private constant G1_SRS_X_hi = {{ fpstr_hi .Vk.Kzg.G1.X }};
@@ -184,7 +185,10 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
 
   // -------- precompiles
   uint8 private constant SHA2 = 0x2;
+  {{- $usesModExp := or (gt .Vk.NbPublicVariables 1) (gt (len .Vk.CommitmentConstraintIndexes) 0) }}
+  {{- if $usesModExp }}
   uint8 private constant MOD_EXP = 0x5;
+  {{- end }}
   uint8 private constant BLS12_ADD_G1 = 0x0b;
   uint8 private constant BLS12_MSM_G1 = 0x0c;
   uint8 private constant BLS12_PAIR = 0x0f;
@@ -224,7 +228,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
       derive_zeta(proof.offset, prev_challenge_non_reduced)
 
       // public inputs contribution
-      let l_pi := sum_pi_wo_api_commit(public_inputs.offset, public_inputs.length, freeMem)
+      let l_pi := evaluate_public_inputs(public_inputs.offset, public_inputs.length, freeMem)
       {{ if (gt (len .Vk.CommitmentConstraintIndexes) 0 ) -}}
       let l_pi_commit := sum_pi_commit(proof.offset, public_inputs.length, freeMem)
       l_pi := addmod(l_pi_commit, l_pi, R_MOD)
@@ -250,6 +254,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         revert(ptError, 0x64)
       }
 
+      {{- if $usesModExp }}
       /// Called when an exponentiation mod r fails
       function error_mod_exp() {
         let ptError := mload(0x40)
@@ -259,6 +264,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         mstore(add(ptError, 0x44), "error mod exp")
         revert(ptError, 0x64)
       }
+      {{- end }}
 
       /// Called when an operation on BLS12-381 fails
       /// @dev for instance when calling EcMul on a point not on BLS12-381.
@@ -643,13 +649,13 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
 
       // BEGINNING compute_pi -------------------------------------------------
 
-      /// sum_pi_wo_api_commit computes the public inputs contributions,
-      /// except for the public inputs coming from the custom gate
+      /// Evaluate ordinary public inputs and store ζⁿ − 1 and α²L₀(ζ) for
+      /// the commitment contribution, quotient folding and linearization.
       /// @param ins pointer to the public inputs
       /// @param n number of public inputs
       /// @param mPtr free memory
       /// @return pi_wo_commit public inputs contribution (except the public inputs coming from the custom gate)
-      function sum_pi_wo_api_commit(ins, n, mPtr)->pi_wo_commit {
+      function evaluate_public_inputs(ins, n, mPtr)->pi_wo_commit {
         
         let state := mload(0x40)
         let z := mload(add(state, STATE_ZETA))
@@ -681,7 +687,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
           ins := add(ins, 0x20)
         }
         {{- else }}
-        // Match the batch-inversion path when the evaluation point equals 1.
+        // At ζ = 1 the product gives 1. Match the Go verifier, which inverts ζ − 1 as 0.
         if eq(z, 1) { l0 := 0 }
         store_alpha_square_lagrange_0(l0)
         {{- if eq .Vk.NbPublicVariables 1 }}
@@ -690,6 +696,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         {{- end }}
       }
 
+      {{- if gt .Vk.NbPublicVariables 1 }}
       /// batch_compute_lagranges_at_z computes [L_0(z), .., L_{n-1}(z)]
       /// @param z point at which the Lagranges are evaluated
       /// @param zpnmo ζⁿ-1
@@ -746,6 +753,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
           ins := sub(ins, 0x20)
         }
       }
+      {{- end }}
 
       {{ if (gt (len .Vk.CommitmentConstraintIndexes) 0 )}}
       /// Public inputs (the ones coming from the custom gate) contribution
@@ -954,8 +962,8 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
       
         store_point(add(mPtr,  0x80), G2_SRS_0_X_0_hi, G2_SRS_0_X_0_lo, G2_SRS_0_X_1_hi, G2_SRS_0_X_1_lo)
         store_point(add(mPtr, 0x100), G2_SRS_0_Y_0_hi, G2_SRS_0_Y_0_lo, G2_SRS_0_Y_1_hi, G2_SRS_0_Y_1_lo)
-        store_point(add(mPtr, 0x200), G2_SRS_1_X_0_hi, G2_SRS_1_X_0_lo, G2_SRS_1_X_1_hi, G2_SRS_1_X_1_lo)
-        store_point(add(mPtr, 0x280), G2_SRS_1_Y_0_hi, G2_SRS_1_Y_0_lo, G2_SRS_1_Y_1_hi, G2_SRS_1_Y_1_lo)
+        store_point(add(mPtr, 0x200), G2_SRS_1_NEG_X_0_hi, G2_SRS_1_NEG_X_0_lo, G2_SRS_1_NEG_X_1_hi, G2_SRS_1_NEG_X_1_lo)
+        store_point(add(mPtr, 0x280), G2_SRS_1_NEG_Y_0_hi, G2_SRS_1_NEG_Y_0_lo, G2_SRS_1_NEG_Y_1_hi, G2_SRS_1_NEG_Y_1_lo)
         let l_success := staticcall(gas(), BLS12_PAIR, mPtr, 0x300, mPtr, 0x20)
         if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_pairing()
@@ -1296,6 +1304,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         mstore(dst, addmod(mload(dst), tmp, R_MOD))
       }
 
+      {{- if $usesModExp }}
       /// @param x element to exponentiate
       /// @param e exponent
       /// @param mPtr free memory
@@ -1313,6 +1322,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         }
         res := mload(mPtr)
       }
+      {{- end }}
     }
 		return success;
 	}

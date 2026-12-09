@@ -174,6 +174,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             mstore(add(f, 0x20), CONSTANT_X_LO)
             mstore(add(f, 0x40), CONSTANT_Y_HI)
             mstore(add(f, 0x60), CONSTANT_Y_LO)
+            {{- /* An empty MSM must be skipped if the fixed-size witness ABI gains zero-input support (#1968). */ -}}
             {{- if gt $numPublic 0 }}
             let terms := add(f, 0x80)
             let s

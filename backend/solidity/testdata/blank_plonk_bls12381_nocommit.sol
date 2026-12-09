@@ -33,14 +33,14 @@ contract PlonkVerifier {
   uint256 private constant G2_SRS_0_Y_1_lo = 91929332261301883145239454754739358796115486554644188311284324629555800144318;
   uint256 private constant G2_SRS_0_Y_1_hi = 8010509799087472606393075511737879449;
   
-  uint256 private constant G2_SRS_1_X_0_lo = 4399589642848621164398204124397201296962024217886571843641405410947241256733;
-	uint256 private constant G2_SRS_1_X_0_hi = 25444824644973203556577809959116237795;
-  uint256 private constant G2_SRS_1_X_1_lo = 78119886150074642762750031977972118901260938658070081551416411393603413627049;
-  uint256 private constant G2_SRS_1_X_1_hi = 17451246856739855855817626270359418148;
-  uint256 private constant G2_SRS_1_Y_0_lo = 47966893733174535699991708770303891342428940101776015798554994626889147010924;
-  uint256 private constant G2_SRS_1_Y_0_hi = 840577475206662964538785336411574148;
-  uint256 private constant G2_SRS_1_Y_1_lo = 37031444338924172828203779404855816576700438504003476594889736413869326347058;
-  uint256 private constant G2_SRS_1_Y_1_hi = 14836295106441050492199868509352121086;
+  uint256 private constant G2_SRS_1_NEG_X_0_lo = 4399589642848621164398204124397201296962024217886571843641405410947241256733;
+	uint256 private constant G2_SRS_1_NEG_X_0_hi = 25444824644973203556577809959116237795;
+  uint256 private constant G2_SRS_1_NEG_X_1_lo = 78119886150074642762750031977972118901260938658070081551416411393603413627049;
+  uint256 private constant G2_SRS_1_NEG_X_1_hi = 17451246856739855855817626270359418148;
+  uint256 private constant G2_SRS_1_NEG_Y_0_lo = 47966893733174535699991708770303891342428940101776015798554994626889147010924;
+  uint256 private constant G2_SRS_1_NEG_Y_0_hi = 840577475206662964538785336411574148;
+  uint256 private constant G2_SRS_1_NEG_Y_1_lo = 37031444338924172828203779404855816576700438504003476594889736413869326347058;
+  uint256 private constant G2_SRS_1_NEG_Y_1_hi = 14836295106441050492199868509352121086;
   
   uint256 private constant G1_SRS_X_lo = 88385725958748408079899006800036250932223001591707578097800747617502997169851;
 	uint256 private constant G1_SRS_X_hi = 31827880280837800241567138048534752271;
@@ -210,7 +210,7 @@ contract PlonkVerifier {
       derive_zeta(proof.offset, prev_challenge_non_reduced)
 
       // public inputs contribution
-      let l_pi := sum_pi_wo_api_commit(public_inputs.offset, public_inputs.length, freeMem)
+      let l_pi := evaluate_public_inputs(public_inputs.offset, public_inputs.length, freeMem)
       mstore(add(mem, STATE_PI), l_pi)
 
       compute_zeta_powers_n_plus_two()
@@ -231,7 +231,6 @@ contract PlonkVerifier {
         mstore(add(ptError, 0x44), "wrong number of public inputs")
         revert(ptError, 0x64)
       }
-
       /// Called when an exponentiation mod r fails
       function error_mod_exp() {
         let ptError := mload(0x40)
@@ -577,13 +576,13 @@ contract PlonkVerifier {
 
       // BEGINNING compute_pi -------------------------------------------------
 
-      /// sum_pi_wo_api_commit computes the public inputs contributions,
-      /// except for the public inputs coming from the custom gate
+      /// Evaluate ordinary public inputs and store ζⁿ − 1 and α²L₀(ζ) for
+      /// the commitment contribution, quotient folding and linearization.
       /// @param ins pointer to the public inputs
       /// @param n number of public inputs
       /// @param mPtr free memory
       /// @return pi_wo_commit public inputs contribution (except the public inputs coming from the custom gate)
-      function sum_pi_wo_api_commit(ins, n, mPtr)->pi_wo_commit {
+      function evaluate_public_inputs(ins, n, mPtr)->pi_wo_commit {
         
         let state := mload(0x40)
         let z := mload(add(state, STATE_ZETA))
@@ -606,7 +605,6 @@ contract PlonkVerifier {
           ins := add(ins, 0x20)
         }
       }
-
       /// batch_compute_lagranges_at_z computes [L_0(z), .., L_{n-1}(z)]
       /// @param z point at which the Lagranges are evaluated
       /// @param zpnmo ζⁿ-1
@@ -726,8 +724,8 @@ contract PlonkVerifier {
       
         store_point(add(mPtr,  0x80), G2_SRS_0_X_0_hi, G2_SRS_0_X_0_lo, G2_SRS_0_X_1_hi, G2_SRS_0_X_1_lo)
         store_point(add(mPtr, 0x100), G2_SRS_0_Y_0_hi, G2_SRS_0_Y_0_lo, G2_SRS_0_Y_1_hi, G2_SRS_0_Y_1_lo)
-        store_point(add(mPtr, 0x200), G2_SRS_1_X_0_hi, G2_SRS_1_X_0_lo, G2_SRS_1_X_1_hi, G2_SRS_1_X_1_lo)
-        store_point(add(mPtr, 0x280), G2_SRS_1_Y_0_hi, G2_SRS_1_Y_0_lo, G2_SRS_1_Y_1_hi, G2_SRS_1_Y_1_lo)
+        store_point(add(mPtr, 0x200), G2_SRS_1_NEG_X_0_hi, G2_SRS_1_NEG_X_0_lo, G2_SRS_1_NEG_X_1_hi, G2_SRS_1_NEG_X_1_lo)
+        store_point(add(mPtr, 0x280), G2_SRS_1_NEG_Y_0_hi, G2_SRS_1_NEG_Y_0_lo, G2_SRS_1_NEG_Y_1_hi, G2_SRS_1_NEG_Y_1_lo)
         let l_success := staticcall(gas(), BLS12_PAIR, mPtr, 0x300, mPtr, 0x20)
         if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_pairing()
@@ -1028,7 +1026,6 @@ contract PlonkVerifier {
         let tmp :=  mulmod(calldataload(src), s, R_MOD)
         mstore(dst, addmod(mload(dst), tmp, R_MOD))
       }
-
       /// @param x element to exponentiate
       /// @param e exponent
       /// @param mPtr free memory

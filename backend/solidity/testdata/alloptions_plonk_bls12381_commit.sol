@@ -36,14 +36,14 @@ contract PlonkVerifier is IVerifier {
   uint256 private constant G2_SRS_0_Y_1_lo = 91929332261301883145239454754739358796115486554644188311284324629555800144318;
   uint256 private constant G2_SRS_0_Y_1_hi = 8010509799087472606393075511737879449;
   
-  uint256 private constant G2_SRS_1_X_0_lo = 33364161898139234121223649560040456559045135275061241618520235949685308410562;
-	uint256 private constant G2_SRS_1_X_0_hi = 18485093609145557961945058921462472660;
-  uint256 private constant G2_SRS_1_X_1_lo = 47343815514628804509513064001044388409857906473491202078034195621463395168418;
-  uint256 private constant G2_SRS_1_X_1_hi = 6400975016401570354081307114406190478;
-  uint256 private constant G2_SRS_1_Y_0_lo = 59327298283559372777813803479777092857034578080337062737492439015051599732148;
-  uint256 private constant G2_SRS_1_Y_0_hi = 3448070026123645826312489119347350345;
-  uint256 private constant G2_SRS_1_Y_1_lo = 86743379612100440328856280849161530314079319372815247615993101720821229394967;
-  uint256 private constant G2_SRS_1_Y_1_hi = 12845358417095880101078025289431606957;
+  uint256 private constant G2_SRS_1_NEG_X_0_lo = 33364161898139234121223649560040456559045135275061241618520235949685308410562;
+	uint256 private constant G2_SRS_1_NEG_X_0_hi = 18485093609145557961945058921462472660;
+  uint256 private constant G2_SRS_1_NEG_X_1_lo = 47343815514628804509513064001044388409857906473491202078034195621463395168418;
+  uint256 private constant G2_SRS_1_NEG_X_1_hi = 6400975016401570354081307114406190478;
+  uint256 private constant G2_SRS_1_NEG_Y_0_lo = 59327298283559372777813803479777092857034578080337062737492439015051599732148;
+  uint256 private constant G2_SRS_1_NEG_Y_0_hi = 3448070026123645826312489119347350345;
+  uint256 private constant G2_SRS_1_NEG_Y_1_lo = 86743379612100440328856280849161530314079319372815247615993101720821229394967;
+  uint256 private constant G2_SRS_1_NEG_Y_1_hi = 12845358417095880101078025289431606957;
   
   uint256 private constant G1_SRS_X_lo = 88385725958748408079899006800036250932223001591707578097800747617502997169851;
 	uint256 private constant G1_SRS_X_hi = 31827880280837800241567138048534752271;
@@ -233,7 +233,7 @@ contract PlonkVerifier is IVerifier {
       derive_zeta(proof.offset, prev_challenge_non_reduced)
 
       // public inputs contribution
-      let l_pi := sum_pi_wo_api_commit(public_inputs.offset, public_inputs.length, freeMem)
+      let l_pi := evaluate_public_inputs(public_inputs.offset, public_inputs.length, freeMem)
       let l_pi_commit := sum_pi_commit(proof.offset, public_inputs.length, freeMem)
       l_pi := addmod(l_pi_commit, l_pi, R_MOD)
       mstore(add(mem, STATE_PI), l_pi)
@@ -256,7 +256,6 @@ contract PlonkVerifier is IVerifier {
         mstore(add(ptError, 0x44), "wrong number of public inputs")
         revert(ptError, 0x64)
       }
-
       /// Called when an exponentiation mod r fails
       function error_mod_exp() {
         let ptError := mload(0x40)
@@ -612,13 +611,13 @@ contract PlonkVerifier is IVerifier {
 
       // BEGINNING compute_pi -------------------------------------------------
 
-      /// sum_pi_wo_api_commit computes the public inputs contributions,
-      /// except for the public inputs coming from the custom gate
+      /// Evaluate ordinary public inputs and store ζⁿ − 1 and α²L₀(ζ) for
+      /// the commitment contribution, quotient folding and linearization.
       /// @param ins pointer to the public inputs
       /// @param n number of public inputs
       /// @param mPtr free memory
       /// @return pi_wo_commit public inputs contribution (except the public inputs coming from the custom gate)
-      function sum_pi_wo_api_commit(ins, n, mPtr)->pi_wo_commit {
+      function evaluate_public_inputs(ins, n, mPtr)->pi_wo_commit {
         
         let state := mload(0x40)
         let z := mload(add(state, STATE_ZETA))
@@ -641,7 +640,6 @@ contract PlonkVerifier is IVerifier {
           ins := add(ins, 0x20)
         }
       }
-
       /// batch_compute_lagranges_at_z computes [L_0(z), .., L_{n-1}(z)]
       /// @param z point at which the Lagranges are evaluated
       /// @param zpnmo ζⁿ-1
@@ -903,8 +901,8 @@ contract PlonkVerifier is IVerifier {
       
         store_point(add(mPtr,  0x80), G2_SRS_0_X_0_hi, G2_SRS_0_X_0_lo, G2_SRS_0_X_1_hi, G2_SRS_0_X_1_lo)
         store_point(add(mPtr, 0x100), G2_SRS_0_Y_0_hi, G2_SRS_0_Y_0_lo, G2_SRS_0_Y_1_hi, G2_SRS_0_Y_1_lo)
-        store_point(add(mPtr, 0x200), G2_SRS_1_X_0_hi, G2_SRS_1_X_0_lo, G2_SRS_1_X_1_hi, G2_SRS_1_X_1_lo)
-        store_point(add(mPtr, 0x280), G2_SRS_1_Y_0_hi, G2_SRS_1_Y_0_lo, G2_SRS_1_Y_1_hi, G2_SRS_1_Y_1_lo)
+        store_point(add(mPtr, 0x200), G2_SRS_1_NEG_X_0_hi, G2_SRS_1_NEG_X_0_lo, G2_SRS_1_NEG_X_1_hi, G2_SRS_1_NEG_X_1_lo)
+        store_point(add(mPtr, 0x280), G2_SRS_1_NEG_Y_0_hi, G2_SRS_1_NEG_Y_0_lo, G2_SRS_1_NEG_Y_1_hi, G2_SRS_1_NEG_Y_1_lo)
         let l_success := staticcall(gas(), BLS12_PAIR, mPtr, 0x300, mPtr, 0x20)
         if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_pairing()
@@ -1222,7 +1220,6 @@ contract PlonkVerifier is IVerifier {
         let tmp :=  mulmod(calldataload(src), s, R_MOD)
         mstore(dst, addmod(mload(dst), tmp, R_MOD))
       }
-
       /// @param x element to exponentiate
       /// @param e exponent
       /// @param mPtr free memory
