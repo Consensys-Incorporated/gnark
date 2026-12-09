@@ -31,7 +31,7 @@ func cbrtSearch(msg *big.Int) (uint64, fp.Element, bool) {
 }
 
 func randomMessages(n int) []*big.Int {
-	r := rand.New(rand.NewPCG(1, 2))
+	r := rand.New(rand.NewPCG(1, 2)) //#nosec G404 -- Fixed seed for reproducible tests and benchmarks.
 	q := fp.Modulus()
 	msgs := make([]*big.Int, n)
 	for i := range msgs {

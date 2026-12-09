@@ -32,7 +32,7 @@ func cbrtSearchBN254(msg *big.Int) (uint64, bn254fp.Element, bool) {
 }
 
 func randomMessages(n int, modulus *big.Int) []*big.Int {
-	r := rand.New(rand.NewSource(1))
+	r := rand.New(rand.NewSource(1)) //#nosec G404 -- Fixed seed for reproducible tests and benchmarks.
 	msgs := make([]*big.Int, n)
 	for i := range msgs {
 		msgs[i] = new(big.Int).Rand(r, modulus)
