@@ -431,10 +431,14 @@ func (system *System) GetNbConstraints() int {
 // is referenced by no constraint, and logs a warning for hint output wires that
 // no constraint uses.
 //
-// An input that appears in no constraint is free: nothing ties the value the
-// verifier supplies to the proof, so a proof produced for one value verifies
-// for every other value too. Frontends call this at the end of Compile;
-// frontend.IgnoreUnconstrainedInputs turns the error into a warning.
+// An input that appears in no constraint is free: the circuit enforces nothing
+// about it. A secret input can take any value. A public input of an R1CS is not
+// tied to the proof at all, so a Groth16 proof produced for one value verifies
+// for every other value too. A public input of a sparse R1CS stays bound to
+// the proof, because the PLONK verifier evaluates the public inputs polynomial,
+// but no constraint of the circuit depends on its value. Frontends call this at
+// the end of Compile; frontend.IgnoreUnconstrainedInputs turns the error into a
+// warning.
 //
 // A wire is constrained by an R1CS or sparse R1CS constraint, or by being
 // included in a commitment. Feeding a wire to a hint does not constrain it: a
