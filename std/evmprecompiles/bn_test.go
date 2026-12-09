@@ -127,6 +127,13 @@ type ecPairBatchCircuit struct {
 }
 
 func (c *ecPairBatchCircuit) Define(api frontend.API) error {
+	// not every n uses all three points. The test assigns NP = -P and DP = 2P;
+	// check DP + NP = P so that each of them is constrained whatever n is
+	curve, err := sw_emulated.New[emulated.BN254Fp, emulated.BN254Fr](api, sw_emulated.GetBN254Params())
+	if err != nil {
+		return err
+	}
+	curve.AssertIsEqual(curve.Add(&c.DP, &c.NP), &c.P)
 	Q := make([]*sw_bn254.G2Affine, c.n)
 	for i := range Q {
 		Q[i] = &c.Q

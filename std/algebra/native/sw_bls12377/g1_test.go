@@ -785,6 +785,9 @@ func (c *MultiScalarMulFoldedEdgeCasesTest) Define(api frontend.API) error {
 	ss := make([]*emulated.Element[ScalarField], len(c.Scalars))
 	for i := range c.Scalars {
 		ss[i] = &c.Scalars[i]
+		// folding reads only the first scalar, and none for a single point;
+		// range check them all so that the circuit has no unconstrained wire
+		cr.fr.AssertIsInRange(ss[i])
 	}
 	res, err := cr.MultiScalarMul(ps, ss, algopts.WithFoldingScalarMul())
 	if err != nil {
@@ -872,6 +875,9 @@ func (c *MultiScalarMulFoldedTest) Define(api frontend.API) error {
 	ss := make([]*emulated.Element[ScalarField], len(c.Scalars))
 	for i := range c.Scalars {
 		ss[i] = &c.Scalars[i]
+		// folding reads only the first scalar, and none for a single point;
+		// range check them all so that the circuit has no unconstrained wire
+		cr.fr.AssertIsInRange(ss[i])
 	}
 	res, err := cr.MultiScalarMul(ps, ss, algopts.WithFoldingScalarMul())
 	if err != nil {

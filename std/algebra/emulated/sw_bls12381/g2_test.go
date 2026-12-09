@@ -574,6 +574,9 @@ func (c *multiScalarMulFoldedTest) Define(api frontend.API) error {
 	ss := make([]*Scalar, len(c.Scalars))
 	for i := range c.Scalars {
 		ss[i] = &c.Scalars[i]
+		// folding reads only the first scalar, and none for a single point;
+		// range check them all so that the circuit has no unconstrained wire
+		g2.fr.AssertIsInRange(ss[i])
 	}
 	res, err := g2.MultiScalarMul(ps, ss, algopts.WithFoldingScalarMul())
 	if err != nil {
