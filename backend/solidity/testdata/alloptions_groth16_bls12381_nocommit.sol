@@ -244,7 +244,7 @@ contract Verifier is IVerifier {
 
             // BLS12_PAIR: 4 pairs × 384 bytes = 1536 bytes
             success := staticcall(gas(), PRECOMPILE_BLS12_PAIR, f, 0x600, f, 0x20)
-            success := and(success, mload(f))
+            success := and(success, and(eq(returndatasize(), 0x20), eq(mload(f), 1)))
         }
         if (!success) {
             // Either proof or verification key invalid.

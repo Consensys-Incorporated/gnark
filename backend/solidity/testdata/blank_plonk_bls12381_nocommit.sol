@@ -729,10 +729,10 @@ contract PlonkVerifier {
         store_point(add(mPtr, 0x200), G2_SRS_1_X_0_hi, G2_SRS_1_X_0_lo, G2_SRS_1_X_1_hi, G2_SRS_1_X_1_lo)
         store_point(add(mPtr, 0x280), G2_SRS_1_Y_0_hi, G2_SRS_1_Y_0_lo, G2_SRS_1_Y_1_hi, G2_SRS_1_Y_1_lo)
         let l_success := staticcall(gas(), BLS12_PAIR, mPtr, 0x300, mPtr, 0x20)
-        if iszero(l_success) {
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_pairing()
         }
-        mstore(add(state, STATE_SUCCESS), mload(mPtr))
+        mstore(add(state, STATE_SUCCESS), eq(mload(mPtr), 1))
       }
 
       /// @notice Fold the opening proofs at ζ:
