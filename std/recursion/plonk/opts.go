@@ -111,7 +111,9 @@ func WithCompleteArithmetic() VerifierOption {
 // SECURITY: only use this when the caller has already asserted that every proof
 // point is on the curve and in the prime-order subgroup G1. The native verifier
 // checks all of them, so skipping them makes the in-circuit verifier accept
-// proofs the native one rejects.
+// proofs the native one rejects. In particular, the H points are folded and
+// then passed to a multi-scalar multiplication without a subgroup check, whose
+// result is undefined for off-curve inputs.
 func WithNoSubgroupCheck() VerifierOption {
 	return func(cfg *verifierCfg) error {
 		cfg.noSubgroupCheck = true
