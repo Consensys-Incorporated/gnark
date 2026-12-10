@@ -220,6 +220,13 @@ type ecPairBLSBatchCircuit struct {
 }
 
 func (c *ecPairBLSBatchCircuit) Define(api frontend.API) error {
+	// not every n uses all three points. The test assigns NP = -P and DP = 2P;
+	// check DP + NP = P so that each of them is constrained whatever n is
+	curve, err := sw_emulated.New[emulated.BLS12381Fp, emulated.BLS12381Fr](api, sw_emulated.GetBLS12381Params())
+	if err != nil {
+		return err
+	}
+	curve.AssertIsEqual(curve.Add(&c.DP, &c.NP), &c.P)
 	Q := make([]*sw_bls12381.G2Affine, c.n)
 	for i := range Q {
 		Q[i] = &c.Q

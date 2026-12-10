@@ -99,6 +99,11 @@ func (c *MuxG2GtCircuit) Define(api frontend.API) error {
 		if g2 != nil {
 			return fmt.Errorf("mux G2: expected nil, got %v", g2)
 		}
+		// nothing is muxed, so nothing reads the selector and the expected
+		// value. The test assigns zero to them; check that, so that the circuit
+		// has no unconstrained wire
+		api.AssertIsEqual(c.SelG2, 0)
+		c.ExpectedG2.P.AssertIsEqual(api, NewG2Affine(bls12377.G2Affine{}).P)
 	} else {
 		c.ExpectedG2.P.AssertIsEqual(api, g2.P)
 	}
@@ -106,6 +111,9 @@ func (c *MuxG2GtCircuit) Define(api frontend.API) error {
 		if gt != nil {
 			return fmt.Errorf("mux Gt: expected nil, got %v", gt)
 		}
+		api.AssertIsEqual(c.SelGt, 0)
+		zero := NewGTEl(bls12377.GT{})
+		pairing.AssertIsEqual(&c.ExpectedGt, &zero)
 	} else {
 		pairing.AssertIsEqual(gt, &c.ExpectedGt)
 	}

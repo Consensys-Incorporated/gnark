@@ -107,6 +107,10 @@ func (c *twoCommitCircuit) Define(api frontend.API) error {
 		return err
 	}
 	api.AssertIsDifferent(c1, c.Y)
+	// the commitment does not bind a secret that no constraint reads
+	for i := range c.X {
+		api.AssertIsDifferent(c.X[i], 0)
+	}
 	return nil
 }
 
@@ -124,6 +128,9 @@ func (c *doubleCommitCircuit) Define(api frontend.API) error {
 		return err
 	}
 	api.AssertIsDifferent(c0, c1)
+	// the commitments do not bind a secret that no constraint reads
+	api.AssertIsDifferent(c.X, 0)
+	api.AssertIsDifferent(c.Y, 0)
 	return nil
 }
 

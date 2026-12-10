@@ -19,6 +19,7 @@ import (
 	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
+	"github.com/consensys/gnark/frontend/cs/scs"
 	"github.com/consensys/gnark/std/algebra"
 	"github.com/consensys/gnark/std/algebra/emulated/sw_bls12381"
 	"github.com/consensys/gnark/std/algebra/emulated/sw_bn254"
@@ -155,13 +156,78 @@ func TestBW6InBN254(t *testing.T) {
 	assert.NoError(err)
 }
 
+// TestNoCommitmentKnowledgeProof covers Proof.CommitmentPok when the inner
+// circuit has no commitment. The verifier has no use for the point then, but it
+// is an input of the outer circuit all the same. The outer circuit must still
+// compile: the compiler rejects an input that no constraint reads, and the
+// tests above only run the outer circuit on the test engine. And only the point
+// of the native proof is accepted.
+func TestNoCommitmentKnowledgeProof(t *testing.T) {
+	assert := test.NewAssert(t)
+
+	// a proof on an emulated curve
+	bn254Ccs, err := frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder, &InnerCircuit{})
+	assert.NoError(err)
+	newEmulated := func() frontend.Circuit {
+		return &OuterCircuit[sw_bn254.ScalarField, sw_bn254.G1Affine, sw_bn254.G2Affine, sw_bn254.GTEl]{
+			Proof:        PlaceholderProof[sw_bn254.G1Affine, sw_bn254.G2Affine](bn254Ccs),
+			InnerWitness: PlaceholderWitness[sw_bn254.ScalarField](bn254Ccs),
+			VerifyingKey: PlaceholderVerifyingKey[sw_bn254.G1Affine, sw_bn254.G2Affine, sw_bn254.GTEl](bn254Ccs),
+		}
+	}
+	_, err = frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder, newEmulated())
+	assert.NoError(err)
+	_, err = frontend.Compile(ecc.BN254.ScalarField(), scs.NewBuilder, newEmulated())
+	assert.NoError(err)
+
+	// a proof on the inner curve of a 2-chain
+	innerCcs, innerVK, innerWitness, innerProof := getInner(assert, ecc.BLS12_377.ScalarField())
+	newNative := func() *OuterCircuit[sw_bls12377.ScalarField, sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT] {
+		return &OuterCircuit[sw_bls12377.ScalarField, sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT]{
+			Proof:        PlaceholderProof[sw_bls12377.G1Affine, sw_bls12377.G2Affine](innerCcs),
+			InnerWitness: PlaceholderWitness[sw_bls12377.ScalarField](innerCcs),
+			VerifyingKey: PlaceholderVerifyingKey[sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](innerCcs),
+		}
+	}
+	_, err = frontend.Compile(ecc.BW6_761.ScalarField(), r1cs.NewBuilder, newNative())
+	assert.NoError(err)
+	_, err = frontend.Compile(ecc.BW6_761.ScalarField(), scs.NewBuilder, newNative())
+	assert.NoError(err)
+
+	circuitVk, err := ValueOfVerifyingKey[sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](innerVK)
+	assert.NoError(err)
+	circuitWitness, err := ValueOfWitness[sw_bls12377.ScalarField](innerWitness)
+	assert.NoError(err)
+	circuitProof, err := ValueOfProof[sw_bls12377.G1Affine, sw_bls12377.G2Affine](innerProof)
+	assert.NoError(err)
+	outerAssignment := newNative()
+	outerAssignment.InnerWitness = circuitWitness
+	outerAssignment.Proof = circuitProof
+	outerAssignment.VerifyingKey = circuitVk
+	err = test.IsSolved(newNative(), outerAssignment, ecc.BW6_761.ScalarField())
+	assert.NoError(err)
+
+	// any other point is rejected
+	_, _, g1, _ := bls12377.Generators()
+	outerAssignment.Proof.CommitmentPok.G1El = sw_bls12377.NewG1Affine(g1)
+	err = test.IsSolved(newNative(), outerAssignment, ecc.BW6_761.ScalarField())
+	assert.Error(err)
+}
+
 // assignment tests
 
 type WitnessCircut struct {
 	A emulated.Element[emparams.Secp256k1Fr] `gnark:",public"`
 }
 
-func (c *WitnessCircut) Define(frontend.API) error { return nil }
+func (c *WitnessCircut) Define(api frontend.API) error {
+	f, err := emulated.NewField[emparams.Secp256k1Fr](api)
+	if err != nil {
+		return err
+	}
+	f.AssertIsInRange(&c.A)
+	return nil
+}
 
 func TestValueOfWitness(t *testing.T) {
 	assignment := WitnessCircut{
