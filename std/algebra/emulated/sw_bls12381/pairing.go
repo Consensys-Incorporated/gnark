@@ -385,9 +385,22 @@ func (pr *Pairing) IsOnG1(P *G1Affine) frontend.Variable {
 	// The last equation is equivalent of checking that:
 	//   P = -[x^2]ϕ(P)
 
-	// 1 - is P on curve
+	// 1 - is P on curve. (0,0) is considered on the curve.
 	isOnCurve := pr.IsOnCurve(P)
 	// 2- Check P has the right subgroup order
+	//
+	// The subgroup check uses incomplete affine formulas. On an off-curve
+	// point with y = 0 the first doubling divides a nonzero value by 0, so no
+	// answer could be proven. For (0,0) and off-curve points the result is
+	// already determined by step 1, so we run the check on the G1 generator
+	// instead. Every multiple of the generator computed in the chain is a
+	// distinct non-zero point (the scalars are far below r), so every
+	// denominator is non-zero, every slope is uniquely determined and the
+	// substituted check returns 1. Hence the output is 1 for (0,0), 0 for an
+	// off-curve point, and the subgroup check of P for a finite on-curve P.
+	isInfinity := pr.api.And(pr.curveF.IsZero(&P.X), pr.curveF.IsZero(&P.Y))
+	useP := pr.api.And(isOnCurve, pr.api.Sub(1, isInfinity))
+	P = pr.curve.Select(useP, P, pr.curve.Generator())
 	// [x²]ϕ(P)
 	phiP := pr.g1.phi(P)
 	_P := pr.g1.scalarMulBySeedSquare(phiP)
@@ -413,11 +426,24 @@ func (pr *Pairing) AssertIsOnG2(Q *G2Affine) {
 }
 
 // IsOnG2 returns a boolean indicating if the G2 point is on the curve and in
-// the prime subgroup.
+// the prime subgroup. The point at infinity, encoded (0,0), is in G2.
 func (pr *Pairing) IsOnG2(Q *G2Affine) frontend.Variable {
-	// 1 - is Q on curve
+	// 1 - is Q on curve. (0,0) is considered on the twist.
 	isOnCurve := pr.IsOnTwist(Q)
 	// 2 - is Q in the subgroup
+	//
+	// The subgroup check uses incomplete affine formulas. On (0,0) a slope is
+	// 0/0, and on an off-twist point with y = 0 the first doubling divides a
+	// nonzero value by 0. In both cases the result is
+	// already determined by step 1, so we run the check on the G2 generator
+	// instead. Every multiple of the generator computed in the chain is a
+	// distinct non-zero point (the scalars are far below r), so every
+	// denominator is non-zero, every slope is uniquely determined and the
+	// substituted check returns 1. Hence the output is 1 for (0,0), 0 for an
+	// off-twist point, and the subgroup check of Q for a finite on-twist Q.
+	isInfinity := pr.api.And(pr.Ext2.IsZero(&Q.P.X), pr.Ext2.IsZero(&Q.P.Y))
+	useQ := pr.api.And(isOnCurve, pr.api.Sub(1, isInfinity))
+	Q = pr.g2.Select(useQ, Q, &G2Affine{P: *pr.g2.g2Gen})
 	xQ := pr.g2.scalarMulBySeed(Q)
 	psiQ := pr.g2.psi(Q)
 	isInSubgroup := pr.g2.IsEqual(xQ, psiQ)
