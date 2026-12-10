@@ -153,6 +153,8 @@ func (f *Field[T]) smallMulMod(a, b *Element[T]) *Element[T] {
 	//   - q = floor(a*b / p) < 2^(2*bitsPerLimb + overflow_a + overflow_b - modBits + 1)
 	bitsPerLimb := int(f.fParams.BitsPerLimb())
 	qBits := 2*bitsPerLimb + int(a.overflow) + int(b.overflow) - modBits + 1
+	// a*b < 2^(qBits+modBits-1) and r + q*p < 2^(max(qBits, addOverflow)+modBits+1).
+	f.smallAssertNoWrap(max(qBits, f.smallAdditionalOverflow())+modBits+1, a.overflow, b.overflow)
 	// Bound each quotient individually. Range-checking only their unweighted sum
 	// would allow forged quotients to cancel modulo the native field modulus.
 	f.rangeCheck(q, qBits)
@@ -180,6 +182,18 @@ func (f *Field[T]) getOrCreateSmallMulCheck() *smallMulCheck[T] {
 	smc := &smallMulCheck[T]{f: f}
 	f.deferredChecks = append(f.deferredChecks, smc)
 	return smc
+}
+
+// smallAssertNoWrap panics if the values in a small field check may be
+// nbBits wide, which may wrap around the native modulus. The native modulus is
+// at least 2^(FieldBitLen-1), so values of at most FieldBitLen-1 bits do not
+// wrap and an equality modulo the native modulus then holds over the
+// integers. Callers reduce their inputs first to stay within the bound, so
+// this indicates a gnark-side error.
+func (f *Field[T]) smallAssertNoWrap(nbBits int, overflowA, overflowB uint) {
+	if limit := f.api.Compiler().FieldBitLen() - 1; nbBits > limit {
+		panic(fmt.Sprintf("emulated: small field check on %d bits (input overflows %d, %d) exceeds soundness limit %d bits: reduce the inputs before the operation", nbBits, overflowA, overflowB, limit))
+	}
 }
 
 // callSmallMulHint computes q and r such that a * b = q * p + r using a hint.
@@ -250,6 +264,8 @@ func (f *Field[T]) smallCheckZero(a *Element[T]) {
 	modBits := f.fParams.Modulus().BitLen()
 	bitsPerLimb := int(f.fParams.BitsPerLimb())
 	qBits := bitsPerLimb + int(a.overflow) - modBits + 1
+	// a < 2^(qBits+modBits-1) and q*p < 2^(qBits+modBits).
+	f.smallAssertNoWrap(qBits+modBits, a.overflow, 0)
 
 	// Individually range-check the quotient. The native equality below
 	// (a == q*p mod P_native) is on its own vacuous: for any a a prover can set
