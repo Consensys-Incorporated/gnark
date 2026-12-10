@@ -161,6 +161,12 @@ func yIncrementBN254(msg *big.Int, emOut []*big.Int) error {
 		y2.Square(&y)
 		rhs.Sub(&y2, &bFp)
 
+		// Only cubes have cube roots: skip the two in three values that are not
+		// by their cubic residue symbol, which is cheaper than the
+		// exponentiation in Cbrt (0, the cube of 0, has symbol -1).
+		if rhs.CubicResidueSymbol() > 0 {
+			continue
+		}
 		if x.Cbrt(&rhs) == nil {
 			continue
 		}
@@ -244,6 +250,9 @@ func yIncrementSecp256k1(msg *big.Int, emOut []*big.Int) error {
 		y2.Square(&y)
 		rhs.Sub(&y2, &bFp)
 
+		if rhs.CubicResidueSymbol() > 0 {
+			continue
+		}
 		if x.Cbrt(&rhs) == nil {
 			continue
 		}
