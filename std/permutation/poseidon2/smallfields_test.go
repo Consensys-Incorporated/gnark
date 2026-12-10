@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/consensys/gnark-crypto/field/koalabear"
+	poseidonkoalabear "github.com/consensys/gnark-crypto/field/koalabear/poseidon2"
 	"github.com/consensys/gnark-crypto/field/mamabear"
 	poseidonmamabear "github.com/consensys/gnark-crypto/field/mamabear/poseidon2"
 	"github.com/consensys/gnark/frontend"
@@ -63,6 +65,54 @@ func TestMamabearMatchesNative(t *testing.T) {
 		&mamabearPermutationCircuit{In: in, Out: out},
 		mamabear.Modulus())
 	assert.NoError(err)
+}
+
+// TestKoalabearMatchesNative is the koalabear counterpart of
+// TestMamabearMatchesNative.
+func TestKoalabearMatchesNative(t *testing.T) {
+	assert := test.NewAssert(t)
+
+	params := poseidonkoalabear.GetDefaultParameters()
+	width := params.Width
+	perm := poseidonkoalabear.NewPermutation(width, params.NbFullRounds, params.NbPartialRounds)
+
+	state := make([]koalabear.Element, width)
+	for i := range state {
+		state[i].SetUint64(uint64(i*7 + 1))
+	}
+	expected := make([]koalabear.Element, width)
+	copy(expected, state)
+	require.NoError(t, perm.Permutation(expected))
+
+	in := make([]frontend.Variable, width)
+	out := make([]frontend.Variable, width)
+	for i := range state {
+		in[i] = state[i]
+		out[i] = expected[i]
+	}
+
+	err := test.IsSolved(
+		&mamabearPermutationCircuit{In: make([]frontend.Variable, width), Out: make([]frontend.Variable, width)},
+		&mamabearPermutationCircuit{In: in, Out: out},
+		koalabear.Modulus())
+	assert.NoError(err)
+}
+
+// TestKoalabearParameters checks the shape of what we hand the gadget.
+func TestKoalabearParameters(t *testing.T) {
+	p, err := koalabearParameters()
+	require.NoError(t, err)
+	require.Equal(t, 16, p.Width)
+	require.Equal(t, 3, p.DegreeSBox)
+	require.Equal(t, 6, p.NbFullRounds)
+	require.Equal(t, 21, p.NbPartialRounds)
+	require.Len(t, p.DiagM1, p.Width)
+	require.Len(t, p.RoundKeys, p.NbFullRounds+p.NbPartialRounds)
+	for i, d := range p.DiagM1 {
+		require.NotEqual(t, 0, d.Sign(), "DiagM1[%d] is zero", i)
+		require.Less(t, d.Cmp(koalabear.Modulus()), 0, "DiagM1[%d] is not reduced", i)
+	}
+	require.Equal(t, ExternalMatrixPlonky3, p.ExternalMatrix)
 }
 
 // TestMamabearParameters checks the shape of what we hand the gadget.
