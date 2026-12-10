@@ -355,6 +355,8 @@ type commitToAlreadyCommittedVarCircuit struct {
 
 func (c *commitToAlreadyCommittedVarCircuit) Define(api frontend.API) error {
 	cm := api.(frontend.Committer)
+	// the commitment does not bind a secret that no constraint reads
+	api.AssertIsDifferent(c.A, 0)
 	if _, err := cm.Commit(c.A); err != nil { // 1st commitment
 		return err
 	}

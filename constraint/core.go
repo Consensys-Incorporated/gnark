@@ -440,11 +440,18 @@ func (system *System) GetNbConstraints() int {
 // the end of Compile; frontend.IgnoreUnconstrainedInputs turns the error into a
 // warning.
 //
-// A wire is constrained by an R1CS or sparse R1CS constraint, or by being
-// included in a commitment. Feeding a wire to a hint does not constrain it: a
-// hint is solved, not enforced. A hint output is nonetheless reported as used
-// when another hint consumes it, so that a chain of hints ending in a
-// constraint does not warn.
+// A wire is constrained by an R1CS or sparse R1CS constraint. Feeding a wire to
+// a hint does not constrain it: a hint is solved, not enforced. A hint output
+// is nonetheless reported as used when another hint consumes it, so that a
+// chain of hints ending in a constraint does not warn.
+//
+// Being included in a Groth16 commitment constrains a public input only, and
+// only when a constraint reads the commitment: the public committed values are
+// hashed into the commitment, so the verifier's value for it changes with
+// them. A committed secret is not constrained by the commitment. Its place in
+// the Pedersen commitment has the coefficient the wire has in the constraints,
+// which is zero for a wire that is in none, so the commitment does not depend
+// on it.
 func (system *System) CheckUnconstrainedWires() error {
 	nbPublic := system.GetNbPublicVariables()
 	nbSecret := system.GetNbSecretVariables()
@@ -467,6 +474,14 @@ func (system *System) CheckUnconstrainedWires() error {
 	// or a downstream hint reads them.
 	usedHintOutput := make(map[uint32]bool)
 
+	// the wires of the Groth16 commitments; the value records whether a
+	// constraint depends on the commitment, directly or through a later one.
+	groth16Commitments, _ := system.CommitmentInfo.(Groth16Commitments)
+	readCommitment := make(map[uint32]bool, len(groth16Commitments))
+	for i := range groth16Commitments {
+		readCommitment[uint32(groth16Commitments[i].CommitmentIndex)] = false
+	}
+
 	// markConstrained records a wire read by a constraint.
 	markConstrained := func(wireID uint32) {
 		if int(wireID) < nbInputs {
@@ -478,6 +493,9 @@ func (system *System) CheckUnconstrainedWires() error {
 		}
 		if _, ok := usedHintOutput[wireID]; ok {
 			usedHintOutput[wireID] = true
+		}
+		if _, ok := readCommitment[wireID]; ok {
+			readCommitment[wireID] = true
 		}
 	}
 	// markRead records a wire read by a hint. It does not constrain an input.
@@ -538,17 +556,23 @@ func (system *System) CheckUnconstrainedWires() error {
 		}
 	}
 
-	// a wire included in a commitment is bound by the commitment itself, even
-	// when no constraint references it. For Plonk the committed values are
-	// defined by constraints, which the walk above already visited.
-	if c, ok := system.CommitmentInfo.(Groth16Commitments); ok {
-		for i := range c {
-			for _, w := range c[i].PublicAndCommitmentCommitted {
-				markConstrained(uint32(w))
-			}
-			for _, w := range c[i].PrivateCommitted {
-				markConstrained(uint32(w))
-			}
+	// a Groth16 commitment that a constraint depends on binds the public
+	// inputs committed to it, and the earlier commitments committed to it, and
+	// through those the public inputs they commit to. A commitment only
+	// commits to earlier ones, so going backwards visits each after every
+	// commitment that could depend on it. Committed secrets are not bound (see
+	// above). For Plonk the committed values are defined by constraints, which
+	// the walk above already visited.
+	for i := len(groth16Commitments) - 1; i >= 0; i-- {
+		c := groth16Commitments[i]
+		if !readCommitment[uint32(c.CommitmentIndex)] {
+			continue
+		}
+		for _, w := range c.GetPublicCommitted() {
+			markConstrained(uint32(w))
+		}
+		for _, w := range c.GetCommitmentCommitted() {
+			readCommitment[uint32(w)] = true
 		}
 	}
 

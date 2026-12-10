@@ -1,6 +1,7 @@
 package constraint_test
 
 import (
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
@@ -138,5 +139,114 @@ func TestCheckUnconstrainedWires(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func commit(api frontend.API, v ...frontend.Variable) (frontend.Variable, error) {
+	committer, ok := api.(frontend.Committer)
+	if !ok {
+		return nil, errors.New("the builder does not commit")
+	}
+	return committer.Commit(v...)
+}
+
+// publicCommitted reaches its public input only through a commitment, and
+// constrains the commitment.
+type publicCommitted struct {
+	X frontend.Variable `gnark:",public"`
+}
+
+func (c *publicCommitted) Define(api frontend.API) error {
+	commitment, err := commit(api, c.X)
+	if err != nil {
+		return err
+	}
+	api.AssertIsDifferent(commitment, 0)
+	return nil
+}
+
+// publicCommittedTwice is publicCommitted with a second commitment between the
+// first and the constraint.
+type publicCommittedTwice struct {
+	X frontend.Variable `gnark:",public"`
+}
+
+func (c *publicCommittedTwice) Define(api frontend.API) error {
+	first, err := commit(api, c.X)
+	if err != nil {
+		return err
+	}
+	second, err := commit(api, first)
+	if err != nil {
+		return err
+	}
+	api.AssertIsDifferent(second, 0)
+	return nil
+}
+
+// publicCommitmentDiscarded commits to its public input and does nothing with
+// the commitment.
+type publicCommitmentDiscarded struct {
+	X frontend.Variable `gnark:",public"`
+}
+
+func (c *publicCommitmentDiscarded) Define(api frontend.API) error {
+	_, err := commit(api, c.X)
+	return err
+}
+
+// secretCommitted reaches its secret input only through a commitment, and
+// constrains the commitment.
+type secretCommitted struct {
+	X frontend.Variable
+}
+
+func (c *secretCommitted) Define(api frontend.API) error {
+	commitment, err := commit(api, c.X)
+	if err != nil {
+		return err
+	}
+	api.AssertIsDifferent(commitment, 0)
+	return nil
+}
+
+// TestCheckUnconstrainedWiresCommitment covers the inputs that only a
+// commitment reads. The two builders differ. In a sparse R1CS every committed
+// wire is in a constraint of its own. In an R1CS it is in none, and whether the
+// commitment binds it depends on the input and on the commitment being used.
+func TestCheckUnconstrainedWiresCommitment(t *testing.T) {
+	testCases := []struct {
+		name    string
+		circuit frontend.Circuit
+		// r1csUnconstrained is whether the R1CS builder must report X.
+		r1csUnconstrained bool
+	}{
+		{"public input, commitment constrained", &publicCommitted{}, false},
+		{"public input, commitment committed to a constrained one", &publicCommittedTwice{}, false},
+		{"public input, commitment discarded", &publicCommitmentDiscarded{}, true},
+		{"secret input, commitment constrained", &secretCommitted{}, true},
+	}
+
+	for _, tc := range testCases {
+		t.Run("r1cs/"+tc.name, func(t *testing.T) {
+			_, err := frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder[constraint.U64], tc.circuit)
+			if !tc.r1csUnconstrained {
+				if err != nil {
+					t.Fatalf("expected the circuit to compile, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected an error naming the unconstrained input")
+			}
+			if !strings.Contains(err.Error(), "unconstrained input") || !strings.Contains(err.Error(), "X") {
+				t.Fatalf("error does not report X as an unconstrained input: %v", err)
+			}
+		})
+		t.Run("scs/"+tc.name, func(t *testing.T) {
+			if _, err := frontend.Compile(ecc.BN254.ScalarField(), scs.NewBuilder[constraint.U64], tc.circuit); err != nil {
+				t.Fatalf("expected the circuit to compile, got %v", err)
+			}
+		})
 	}
 }
