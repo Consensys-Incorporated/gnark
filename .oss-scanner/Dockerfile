@@ -1,7 +1,11 @@
 # Scanner image for https://github.com/Consensys-Incorporated/gnark
-# Note: pinned solc static binary below is linux-amd64.
-FROM golang:1.27-bookworm
+# Note: pinned solc static binary below is linux-amd64, so the platform is pinned too:
+# a non-amd64 builder fails here at FROM rather than later at sha256sum/exec.
+FROM --platform=linux/amd64 golang:1.27-bookworm
 
+# GOTOOLCHAIN=local forbids toolchain downloads (the scan runs offline), so the image's Go must satisfy
+# go.mod's `go` directive. The floating 1.27-bookworm tag tracks the latest 1.27.x; once go.mod requires
+# 1.28 or newer, the build breaks until this tag is bumped.
 ENV DEBIAN_FRONTEND=noninteractive \
     GOTOOLCHAIN=local
 
