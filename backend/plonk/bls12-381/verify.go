@@ -417,6 +417,10 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 			x.BigInt(bv)
 			return bv.String()
 		},
+		"negG2": func(p curve.G2Affine) curve.G2Affine {
+			p.Neg(&p)
+			return p
+		},
 		"fpstr_lo": func(x fp.Element) string {
 			bv := new(big.Int)
 			twoTo256 := new(big.Int)
