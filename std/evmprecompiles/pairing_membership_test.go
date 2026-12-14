@@ -10,6 +10,8 @@ import (
 	fp_bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381/fp"
 	fr_bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 	"github.com/consensys/gnark-crypto/ecc/bn254"
+	fp_bn254 "github.com/consensys/gnark-crypto/ecc/bn254/fp"
+	fr_bn254 "github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/std/algebra/emulated/fields_bls12381"
@@ -192,6 +194,90 @@ func TestECPairIsOnG2OffCurveZeroY(t *testing.T) {
 	}, 0, test.WithReplacementHint(findDivE2Hint(t, fields_bn254.GetHints(), "fields_bn254"), divE2StrictNonzeroDenominator(bnDivE2)))
 }
 
+func mulNaiveBNG2(Q *bn254.G2Affine, k *big.Int) bn254.G2Affine {
+	var acc, base bn254.G2Jac
+	base.FromAffine(Q)
+	acc.X.SetOne()
+	acc.Y.SetOne() // Z = 0: infinity
+	for i := k.BitLen() - 1; i >= 0; i-- {
+		acc.DoubleAssign()
+		if k.Bit(i) == 1 {
+			acc.AddAssign(&base)
+		}
+	}
+	var out bn254.G2Affine
+	out.FromJacobian(&acc)
+	return out
+}
+
+func bnG2TorsionPoint(t *testing.T, primeOrder int64) bn254.G2Affine {
+	t.Helper()
+	p := fp_bn254.Modulus()
+	r := fr_bn254.Modulus()
+	h2 := new(big.Int).Sub(new(big.Int).Lsh(p, 1), r) // 2p - r
+	pBig := big.NewInt(primeOrder)
+	cofactor := new(big.Int).Mul(r, h2)
+	for new(big.Int).Mod(cofactor, pBig).Sign() == 0 {
+		cofactor.Div(cofactor, pBig)
+	}
+	// b = 3 / (9 + u)
+	var bTwist, three, ninePlusU bn254.E2
+	ninePlusU.A0.SetUint64(9)
+	ninePlusU.A1.SetUint64(1)
+	three.A0.SetUint64(3)
+	bTwist.Div(&three, &ninePlusU)
+	for x := uint64(1); x < 1000; x++ {
+		var xe, y2, y bn254.E2
+		xe.A0.SetUint64(x)
+		xe.A1.SetUint64(1)
+		y2.Square(&xe).Mul(&y2, &xe).Add(&y2, &bTwist)
+		if y2.Legendre() != 1 {
+			continue
+		}
+		y.Sqrt(&y2)
+		pt := bn254.G2Affine{X: xe, Y: y}
+		if !pt.IsOnCurve() {
+			t.Fatal("constructed twist point not on curve")
+		}
+		q := mulNaiveBNG2(&pt, cofactor)
+		if q.IsInfinity() {
+			continue
+		}
+		for range 8 {
+			next := mulNaiveBNG2(&q, pBig)
+			if next.IsInfinity() {
+				return q
+			}
+			q = next
+		}
+		t.Fatalf("point failed to reach order %d", primeOrder)
+	}
+	t.Fatalf("failed to find BN254 G2 point of order %d", primeOrder)
+	return bn254.G2Affine{}
+}
+
+func TestECPairIsOnG2SmallTorsion(t *testing.T) {
+	q10069 := bnG2TorsionPoint(t, 10069)
+	if !q10069.IsOnCurve() || q10069.IsInSubGroup() {
+		t.Fatal("expected on-twist off-subgroup order-10069 point")
+	}
+	assign := func(e int) frontend.Circuit {
+		return &bnIsOnG2MembershipCircuit{Q: sw_bn254.NewG2Affine(q10069), Expected: e}
+	}
+	id := findDivE2Hint(t, fields_bn254.GetHints(), "fields_bn254")
+	t.Run("default hints", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &bnIsOnG2MembershipCircuit{}, assign, 0)
+	})
+	t.Run("nonzero 0/0 hint", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &bnIsOnG2MembershipCircuit{}, assign, 0,
+			test.WithReplacementHint(id, divE2NonzeroOnZeroByZero(bnDivE2)))
+	})
+	t.Run("strict division hint", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &bnIsOnG2MembershipCircuit{}, assign, 0,
+			test.WithReplacementHint(id, divE2StrictNonzeroDenominator(bnDivE2)))
+	})
+}
+
 func TestECPairBLSIsOnG2OffCurveZeroY(t *testing.T) {
 	var Q bls12381.G2Affine
 	Q.X.SetOne() // (1, 0) is not on the twist
@@ -249,21 +335,26 @@ func blsG2TorsionPoint(t *testing.T, primeOrder int64) bls12381.G2Affine {
 		xe.A0.SetUint64(x)
 		xe.A1.SetUint64(1)
 		y2.Square(&xe).Mul(&y2, &xe).Add(&y2, &bTwist)
-		if y.Sqrt(&y2) == nil {
+		if y2.Legendre() != 1 {
 			continue
 		}
+		y.Sqrt(&y2)
 		p := bls12381.G2Affine{X: xe, Y: y}
+		if !p.IsOnCurve() {
+			t.Fatal("constructed twist point not on curve")
+		}
 		q := mulNaiveBLSG2(&p, cofactor)
 		if q.IsInfinity() {
 			continue
 		}
-		for {
+		for range 8 {
 			next := mulNaiveBLSG2(&q, pBig)
 			if next.IsInfinity() {
 				return q
 			}
 			q = next
 		}
+		t.Fatalf("point failed to reach order %d", primeOrder)
 	}
 	t.Fatalf("failed to find BLS12-381 G2 point of order %d", primeOrder)
 	return bls12381.G2Affine{}
