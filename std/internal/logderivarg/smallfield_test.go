@@ -13,6 +13,7 @@ import (
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/scs"
 	"github.com/consensys/gnark/internal/widecommitter"
+	"github.com/consensys/gnark/std/internal/fieldextension"
 	"github.com/consensys/gnark/test"
 )
 
@@ -90,6 +91,10 @@ func nonMemberQueries(m *big.Int) []nonMemberQuery {
 	}
 }
 
+// smallFieldModuli lists the small fields whose default field extension
+// implements Inverse (needed by Build). BabyBear's generic extension does not
+// implement Inverse yet, so BabyBear row-coefficient derivation is tested
+// directly in TestRandLinearCofficientsExtBabyBear.
 func smallFieldModuli() []struct {
 	name string
 	mod  *big.Int
@@ -98,7 +103,6 @@ func smallFieldModuli() []struct {
 		name string
 		mod  *big.Int
 	}{
-		{"babybear", babybear.Modulus()},
 		{"koalabear", koalabear.Modulus()},
 		{"mamabear", mamabear.Modulus()},
 	}
@@ -108,7 +112,7 @@ func smallFieldModuli() []struct {
 // for the field m and checks assignment against it.
 func isSolvedWideCommitter(m *big.Int, circuit, assignment frontend.Circuit, opts ...solver.Option) error {
 	switch {
-	case m.Cmp(babybear.Modulus()) == 0, m.Cmp(koalabear.Modulus()) == 0:
+	case m.Cmp(koalabear.Modulus()) == 0:
 		return isSolvedWideCommitterGeneric[constraint.U32](m, circuit, assignment, opts...)
 	case m.Cmp(mamabear.Modulus()) == 0:
 		return isSolvedWideCommitterGeneric[constraint.U64W1](m, circuit, assignment, opts...)
@@ -191,5 +195,56 @@ func TestSmallFieldHonestQuery(t *testing.T) {
 		if err := isSolvedWideCommitter(f.mod, &smallFieldConstTableCircuit{}, assignment); err != nil {
 			t.Fatalf("%s: honest lookup rejected on scs: %v", f.name, err)
 		}
+	}
+}
+
+type randCoeffsExtCircuit struct {
+	Commitment []frontend.Variable
+	NbRow      int
+}
+
+func (c *randCoeffsExtCircuit) Define(api frontend.API) error {
+	extapi, err := fieldextension.NewExtension(api)
+	if err != nil {
+		return err
+	}
+	coeffs, challenge, err := randLinearCofficientsExt(api, extapi, c.NbRow, fieldextension.Element(c.Commitment))
+	if err != nil {
+		return err
+	}
+	if len(coeffs) != c.NbRow {
+		return fmt.Errorf("expected %d coefficients, got %d", c.NbRow, len(coeffs))
+	}
+	extapi.AssertIsEqual(challenge, fieldextension.Element(c.Commitment))
+	extapi.AssertIsEqual(coeffs[2], extapi.Mul(coeffs[1], coeffs[1]))
+	return nil
+}
+
+// TestRandLinearCofficientsExtBabyBear verifies that BabyBear's Poseidon2
+// parameters work in randLinearCofficientsExt even though BabyBear's generic
+// fieldextension does not implement Inverse yet.
+func TestRandLinearCofficientsExtBabyBear(t *testing.T) {
+	const deg = 8
+	cmt := make([]frontend.Variable, deg)
+	for i := range cmt {
+		cmt[i] = i + 1
+	}
+	err := test.IsSolved(
+		&randCoeffsExtCircuit{Commitment: make([]frontend.Variable, deg), NbRow: 3},
+		&randCoeffsExtCircuit{Commitment: cmt, NbRow: 3},
+		babybear.Modulus(),
+	)
+	if err != nil {
+		t.Fatalf("babybear randLinearCofficientsExt failed: %v", err)
+	}
+
+	// Wrong commitment length returns an error rather than panicking.
+	err = test.IsSolved(
+		&randCoeffsExtCircuit{Commitment: make([]frontend.Variable, deg-1), NbRow: 3},
+		&randCoeffsExtCircuit{Commitment: cmt[:deg-1], NbRow: 3},
+		babybear.Modulus(),
+	)
+	if err == nil {
+		t.Fatal("expected error for wrong commitment length")
 	}
 }
