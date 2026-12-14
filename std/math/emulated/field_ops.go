@@ -216,32 +216,23 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 	if len(inputs) == 1 {
 		return inputs[0]
 	}
-	overflow := uint(0)
-	nbLimbs := 0
 	for i := range inputs {
 		f.enforceWidthConditional(inputs[i])
-		if inputs[i].overflow > overflow {
-			overflow = inputs[i].overflow
-		}
-		if len(inputs[i].Limbs) > nbLimbs {
-			nbLimbs = len(inputs[i].Limbs)
-		}
 	}
+	overflow, nbLimbs := maxOverflowAndLimbs(inputs)
 	addOverflow := uint(bits.Len(uint(len(inputs) - 1)))
 	if overflow+addOverflow > f.maxOverflow() && addOverflow <= f.maxOverflow() {
 		// reduce the inputs which do not leave room for the additions. We
 		// copy the slice to not mutate the caller's inputs.
 		reduced := make([]*Element[T], len(inputs))
-		overflow, nbLimbs = 0, 0
 		for i := range inputs {
 			reduced[i] = inputs[i]
 			if inputs[i].overflow+addOverflow > f.maxOverflow() {
 				reduced[i] = f.Reduce(inputs[i])
 			}
-			overflow = max(overflow, reduced[i].overflow)
-			nbLimbs = max(nbLimbs, len(reduced[i].Limbs))
 		}
 		inputs = reduced
+		overflow, nbLimbs = maxOverflowAndLimbs(inputs)
 	}
 	if overflow+addOverflow > f.maxOverflow() {
 		// even reduced inputs leave no room for the additions (very many
@@ -261,6 +252,14 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 	}
 	profile.RecordOperation("emulated.Sum", nbLimbs)
 	return f.newInternalElement(limbs, overflow+addOverflow)
+}
+
+func maxOverflowAndLimbs[T FieldParams](inputs []*Element[T]) (overflow uint, nbLimbs int) {
+	for i := range inputs {
+		overflow = max(overflow, inputs[i].overflow)
+		nbLimbs = max(nbLimbs, len(inputs[i].Limbs))
+	}
+	return overflow, nbLimbs
 }
 
 // Sub subtracts b from a and returns it. Reduces locally if wouldn't fit into
