@@ -149,10 +149,10 @@ func testSumMany[T FieldParams](t *testing.T, native *big.Int, nbInputs int) {
 	}
 }
 
-// TestRegressionSumOverflowBound checks that the result of [Field.Sum] never
-// exceeds the maximal overflow and is correct, also when the inputs already
-// carry a large overflow or when Sum is used as an accumulator.
-func TestRegressionSumOverflowBound(t *testing.T) {
+// TestSumOverflowBound checks that the result of [Field.Sum] never exceeds the
+// maximal overflow and is correct, also when the inputs already carry a large
+// overflow or when Sum is used as an accumulator.
+func TestSumOverflowBound(t *testing.T) {
 	for _, nbInputs := range []int{2, 3, 17} {
 		t.Run(fmt.Sprintf("high/Secp256k1Fp/BN254/n=%d", nbInputs), func(t *testing.T) {
 			testSumHighOverflow[Secp256k1Fp](t, ecc.BN254.ScalarField(), nbInputs)
@@ -208,10 +208,10 @@ func (c *sumAccumulateCircuit[T]) Define(api frontend.API) error {
 	return nil
 }
 
-// TestRegressionSumOverflowHint checks that a long Sum accumulation in the
-// small field mode (Goldilocks over BN254) is not satisfied by a hint returning
-// a wrong remainder r and the quotient q = (a-r)/p computed in the native field.
-func TestRegressionSumOverflowHint(t *testing.T) {
+// TestSumOverflowHint checks that a long Sum accumulation in the small field
+// mode (Goldilocks over BN254) is not satisfied by a hint returning a wrong
+// remainder r and the quotient q = (a-r)/p computed in the native field.
+func TestSumOverflowHint(t *testing.T) {
 	assert := test.NewAssert(t)
 	native := ecc.BN254.ScalarField()
 	p := Goldilocks{}.Modulus()
