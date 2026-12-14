@@ -515,9 +515,9 @@ func (v *Verifier[FR, G1El, G2El, GTEl]) FoldProofsMultiPoint(digests []Commitme
 	// The sums in this method and in [Verifier.fold] use complete addition. Their
 	// operands come from the proof, or are MSMs of them, so they can be equal,
 	// opposite or (0,0), which the incomplete Add does not handle. With the
-	// inputs in G1 ∪ {(0,0)} (asserted by BatchVerifyMultiPoints) and complete
-	// MSMs, AddUnified returns the exact group sum, so the folded points are in
-	// G1 ∪ {(0,0)} too.
+	// inputs in G1 ∪ {(0,0)} (asserted by BatchVerifyMultiPoints, or by direct
+	// callers as documented above) and complete MSMs, AddUnified returns the
+	// exact group sum, so the folded points are in G1 ∪ {(0,0)} too.
 	foldedQuotients = v.curve.AddUnified(foldedQuotients, quotients[0])
 	foldedPointsQuotients, err := v.curve.MultiScalarMul(quotients, randomPointNumbers)
 	if err != nil {
@@ -684,7 +684,7 @@ func (v *Verifier[FR, G1El, G2El, GTEl]) deriveGamma(point emulated.Element[FR],
 	return gammaS, nil
 }
 
-func (v *Verifier[FR, G1El, G2El, GTEl]) fold(digests []Commitment[G1El], fai []emulated.Element[FR], ci []*emulated.Element[FR], algopts ...algopts.AlgebraOption) (Commitment[G1El], *emulated.Element[FR], error) {
+func (v *Verifier[FR, G1El, G2El, GTEl]) fold(digests []Commitment[G1El], fai []emulated.Element[FR], ci []*emulated.Element[FR]) (Commitment[G1El], *emulated.Element[FR], error) {
 	// length inconsistency between digests and evaluations should have been done before calling this function
 	nbDigests := len(digests)
 
