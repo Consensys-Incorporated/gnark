@@ -298,14 +298,11 @@ func randLinearCofficientsExt(api frontend.API, extapi fieldextension.Field, nbR
 		return nil, nil, fmt.Errorf("cannot derive the row coefficient: commitment of %d limbs, extension degree %d, permutation width %d", len(commitment), deg, width)
 	}
 	state := make([]frontend.Variable, width)
-	state[0] = 2 // domain separation, as MiMC(i+1, commitment) on large fields
-	for i := range width - 1 {
-		if i < deg {
-			state[1+i] = commitment[i]
-		} else {
-			state[1+i] = 0
-		}
+	for i := range state {
+		state[i] = 0
 	}
+	state[0] = 2 // domain separation, as MiMC(i+1, commitment) on large fields
+	copy(state[1:], commitment)
 	if err := perm.Permutation(state); err != nil {
 		return nil, nil, fmt.Errorf("poseidon2 permutation: %w", err)
 	}
