@@ -32,6 +32,9 @@ func (f *Field[T]) reduce(a *Element[T], strict bool) *Element[T] {
 	// which the compiler recognizes as constant while its conservative overflow
 	// metadata remains non-zero. Fold it before entering the hint-based path.
 	if ca, aConst := f.constantValue(a); aConst {
+		if strict {
+			ca.Mod(ca, f.fParams.Modulus())
+		}
 		return newConstElement[T](f.api.Compiler().Field(), ca, false)
 	}
 	// slow path - use hint to reduce value

@@ -3,6 +3,7 @@ package emulated
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 
 	"github.com/consensys/gnark/frontend"
@@ -17,9 +18,9 @@ import (
 // NB! circuit complexity depends on T rather on the actual length of the modulus.
 //
 // NB! known limitation: the modulus must be a witness or constant element which
-// has not been operated on in-circuit, and must fit in the limbs of T, i.e.
-// be at most the modulus represented by T (e.g. 2^4096-1 for
-// [emparams.Mod1e4096]). Passing an element with non-zero overflow panics at
+// has not been operated on in-circuit, and must be at most the modulus
+// represented by T (e.g. 2^4096-1 for [emparams.Mod1e4096]). Passing an element
+// with non-zero overflow panics at
 // compile time - the carry bounds for the multiplication check are derived from
 // the limb width of the modulus, and we do not reduce it implicitly as that
 // would silently change the modulus whenever it does not fit T. If reducing it
@@ -78,9 +79,9 @@ func (f *Field[T]) ModMulCanonical(a, b *Element[T], modulus *Element[T]) *Eleme
 // NB! circuit complexity depends on T rather on the actual length of the modulus.
 //
 // NB! known limitation: the modulus must be a witness or constant element which
-// has not been operated on in-circuit, and must fit in the limbs of T, i.e.
-// be at most the modulus represented by T (e.g. 2^4096-1 for
-// [emparams.Mod1e4096]). Passing an element with non-zero overflow panics at
+// has not been operated on in-circuit, and must be at most the modulus
+// represented by T (e.g. 2^4096-1 for [emparams.Mod1e4096]). Passing an element
+// with non-zero overflow panics at
 // compile time - the carry bounds for the multiplication check are derived from
 // the limb width of the modulus, and we do not reduce it implicitly as that
 // would silently change the modulus whenever it does not fit T. If reducing it
@@ -148,9 +149,9 @@ func (f *Field[T]) modSub(a, b *Element[T], modulus *Element[T]) *Element[T] {
 // NB! circuit complexity depends on T rather on the actual length of the modulus.
 //
 // NB! known limitation: the modulus must be a witness or constant element which
-// has not been operated on in-circuit, and must fit in the limbs of T, i.e.
-// be at most the modulus represented by T (e.g. 2^4096-1 for
-// [emparams.Mod1e4096]). Passing an element with non-zero overflow panics at
+// has not been operated on in-circuit, and must be at most the modulus
+// represented by T (e.g. 2^4096-1 for [emparams.Mod1e4096]). Passing an element
+// with non-zero overflow panics at
 // compile time - the carry bounds for the multiplication check are derived from
 // the limb width of the modulus, and we do not reduce it implicitly as that
 // would silently change the modulus whenever it does not fit T. If reducing it
@@ -181,19 +182,21 @@ func (f *Field[T]) ModAssertIsEqual(a, b *Element[T], modulus *Element[T]) {
 // NB! circuit complexity depends on T rather on the actual length of the modulus.
 //
 // NB! known limitation: the modulus must be a witness or constant element which
-// has not been operated on in-circuit, and must fit in the limbs of T, i.e.
-// be at most the modulus represented by T (e.g. 2^4096-1 for
-// [emparams.Mod1e4096]). Passing an element with non-zero overflow panics at
+// has not been operated on in-circuit, and must be at most the modulus
+// represented by T (e.g. 2^4096-1 for [emparams.Mod1e4096]). Passing an element
+// with non-zero overflow panics at
 // compile time - the carry bounds for the multiplication check are derived from
 // the limb width of the modulus, and we do not reduce it implicitly as that
 // would silently change the modulus whenever it does not fit T. If reducing it
 // is intended, wrap it in [Field.ReduceStrict] explicitly.
 //
-// The exponent is taken as an integer. A witness (or user-constructed)
-// exponent is decomposed into bits as is, so any value in [0, 2^N) where N is
-// the bit width of T, including T's modulus itself, is supported. An exponent
-// returned by another [Field] method is only determined modulo T's modulus and
-// is strictly reduced first, i.e. its canonical representative is used.
+// For parameter types T whose emulation modulus is 2^N-1 (e.g.
+// [emparams.Mod1e256], [emparams.Mod1e512], [emparams.Mod1e4096]), a witness
+// or constant exponent (zero overflow, including [ValueOf] and
+// [Field.NewElement]) is interpreted as an integer in [0, 2^N), so 2^N-1 is
+// supported without being reduced to 0. An exponent computed in-circuit, or
+// any exponent for a parameter type whose modulus is not 2^N-1, is strictly
+// reduced modulo T's modulus first so its bit representation is unique.
 //
 // The implementation uses windowed exponentiation with window size 4, which
 // reduces the number of multiplications compared to binary square-and-multiply.
@@ -216,7 +219,12 @@ func (f *Field[T]) ModExp(base, exp, modulus *Element[T]) *Element[T] {
 	// modulo 1, and this method documents a canonical result. A zero modulus
 	// needs no handling, as [Field.checkModulus] above already rejects it.
 	if base.isStrictZero() {
-		isZeroExp := f.IsZero(exp)
+		var isZeroExp frontend.Variable
+		if f.useRawIntegerExp(exp) {
+			isZeroExp = f.isZeroLimbs(exp)
+		} else {
+			isZeroExp = f.IsZero(exp)
+		}
 		isOneMod := f.IsZero(f.Sub(modulus, f.One()))
 		return f.Select(f.api.And(isZeroExp, f.api.Sub(1, isOneMod)), f.One(), f.Zero())
 	}
@@ -233,19 +241,9 @@ func (f *Field[T]) ModExp(base, exp, modulus *Element[T]) *Element[T] {
 	}
 
 	// Get exponent bits (LSB first). ToBits decomposes the raw limb value.
-	//
-	// For a witness or user-constructed exponent (not returned by a Field
-	// method, no overflow) the limbs are range-checked to BitsPerLimb inside
-	// ToBits, so they fix the exponent as an integer in [0, 2^(nbLimbs·bpl)).
-	// We decompose it as is: reducing it modulo T's modulus would change the
-	// exponent when it is equal to T's modulus (2^N-1 for [emparams.Mod1e4096]
-	// and similar), which is a valid integer exponent.
-	//
-	// An exponent computed in-circuit is only determined modulo T's modulus
-	// (exp and exp+p are both valid representations), so it is reduced
-	// strictly first to make the bits unique.
+	// See [Field.useRawIntegerExp] for when strict reduction can be skipped.
 	expRed := exp
-	if exp.internal || exp.overflow != 0 {
+	if !f.useRawIntegerExp(exp) {
 		expRed = f.ReduceStrict(exp)
 	}
 	expBts := f.ToBits(expRed)
@@ -303,6 +301,42 @@ func (f *Field[T]) ModExp(base, exp, modulus *Element[T]) *Element[T] {
 	return res
 }
 
+// isAllOnesModulus reports whether T's emulation modulus is of the form 2^N-1
+// (e.g. [emparams.Mod1e256], [emparams.Mod1e512], [emparams.Mod1e4096]).
+func (f *Field[T]) isAllOnesModulus() bool {
+	p := f.fParams.Modulus()
+	if p.Sign() <= 0 {
+		return false
+	}
+	return new(big.Int).Add(p, big.NewInt(1)).TrailingZeroBits() == uint(p.BitLen())
+}
+
+// useRawIntegerExp reports whether [Field.ModExp] should interpret exp as its
+// raw integer limb value rather than reducing it modulo T's emulation modulus.
+//
+// This is only enabled for all-ones emulation moduli (2^N-1), where the limb
+// width check already bounds the integer to [0, 2^N) and 2^N-1 is a valid
+// N-bit input. For any other parameter type T (e.g. a prime field where
+// p < 2^BitLen-1), raw limbs could encode exp+p instead of exp, so strict
+// reduction is always required.
+//
+// Even for all-ones moduli, an exponent computed in-circuit is only determined
+// modulo 2^N-1 and must be strictly reduced; raw limbs are used only for a
+// witness element (non-internal, zero overflow) or an in-circuit constant
+// (zero overflow, value <= 2^N-1, covering [ValueOf] and [Field.NewElement]).
+func (f *Field[T]) useRawIntegerExp(exp *Element[T]) bool {
+	if !f.isAllOnesModulus() || exp.overflow != 0 {
+		return false
+	}
+	if !exp.internal {
+		return true
+	}
+	if v, isConst := f.constantValue(exp); isConst && v.Cmp(f.fParams.Modulus()) <= 0 {
+		return true
+	}
+	return false
+}
+
 // checkModulus asserts the invariant the variable-modulus carry bounds rely on:
 // every limb of the modulus is at most [FieldParams.BitsPerLimb] bits wide. The
 // bound on the k*p coefficients in [Field.mulCarryBound] is derived from that
@@ -336,9 +370,11 @@ func (f *Field[T]) ModExp(base, exp, modulus *Element[T]) *Element[T] {
 // exactly for it.
 func (f *Field[T]) checkModulus(modulus *Element[T]) {
 	// populate the limbs in case the modulus was constructed in-circuit with
-	// [ValueOf]. No-op for a witness element, which is initialized at witness
-	// parsing time.
-	modulus.Initialize(f.api.Compiler().Field())
+	// [ValueOf]. Skip when limbs are already allocated so we do not reset
+	// cached modReduced / bitsDecomposition flags on internal elements.
+	if modulus.Limbs == nil {
+		modulus.Initialize(f.api.Compiler().Field())
+	}
 	if modulus.overflow != 0 {
 		panic(fmt.Sprintf("variable modulus has %d bits of overflow: the variable-modulus methods require a witness or constant modulus, see the method documentation", modulus.overflow))
 	}
@@ -369,6 +405,14 @@ func (f *Field[T]) checkModulus(modulus *Element[T]) {
 			return
 		}
 		f.checkedModuli[key] = struct{}{}
+	}
+	// When T's emulation modulus p is strictly smaller than 2^BitLen-1 (e.g. a
+	// prime field), limb range checks alone allow a witness modulus in
+	// (p, 2^BitLen), which would wrap in [Field.assertLessThanModulus] and
+	// modulus == 1 checks. Enforce modulus <= p explicitly; for all-ones moduli
+	// 2^N-1 the limb width check already guarantees modulus <= 2^N-1.
+	if !f.isAllOnesModulus() {
+		f.AssertIsLessOrEqual(modulus, f.Modulus())
 	}
 	if len(modulus.Limbs)-1 > int(f.maxOverflow()) {
 		isZero := f.api.IsZero(modulus.Limbs[0])

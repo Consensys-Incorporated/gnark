@@ -128,3 +128,45 @@ func TestExpmodConstAllOnesModulus(t *testing.T) {
 	assert.NoError(solve(want))
 	assert.Error(solve(big.NewInt(0)))
 }
+
+// expmodConstZeroBaseAllOnesCircuit tests [Expmod] with a compile-time zero
+// base and an all-ones witness exponent.
+type expmodConstZeroBaseAllOnesCircuit[P emulated.FieldParams] struct {
+	Exp, Mod, Result emulated.Element[P]
+}
+
+func (c *expmodConstZeroBaseAllOnesCircuit[P]) Define(api frontend.API) error {
+	f, err := emulated.NewField[P](api)
+	if err != nil {
+		return err
+	}
+	res := Expmod(api, f.Zero(), &c.Exp, &c.Mod)
+	f.AssertIsEqual(res, &c.Result)
+	return nil
+}
+
+func TestExpmodConstZeroBaseAllOnesExponent(t *testing.T) {
+	assert := test.NewAssert(t)
+	type P = emparams.Mod1e256
+	ones := allOnes(256)
+	solve := func(exp, mod, result *big.Int) error {
+		return test.IsSolved(&expmodConstZeroBaseAllOnesCircuit[P]{}, &expmodConstZeroBaseAllOnesCircuit[P]{
+			Exp:    emulated.ValueOf[P](exp),
+			Mod:    emulated.ValueOf[P](mod),
+			Result: emulated.ValueOf[P](result),
+		}, ecc.BLS12_377.ScalarField())
+	}
+	assert.NoError(solve(ones, big.NewInt(7), big.NewInt(0)))
+	assert.Error(solve(ones, big.NewInt(7), big.NewInt(1)))
+	assert.NoError(solve(ones, ones, big.NewInt(0)))
+	assert.Error(solve(ones, ones, big.NewInt(1)))
+	assert.NoError(solve(big.NewInt(0), ones, big.NewInt(1)))
+	assert.NoError(solve(big.NewInt(0), big.NewInt(0), big.NewInt(0)))
+}
+
+func TestExpmodRejectsNonAllOnesParams(t *testing.T) {
+	assert := test.NewAssert(t)
+	_, err := frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder, &expmodGenericCircuit[emparams.BN254Fp]{})
+	assert.Error(err)
+	assert.Contains(err.Error(), "2^N-1")
+}
