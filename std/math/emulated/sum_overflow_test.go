@@ -16,10 +16,9 @@ import (
 // sumHighOverflowCircuit doubles every input with lazy additions until it
 // carries the maximal allowed overflow and then sums all of them.
 type sumHighOverflowCircuit[T FieldParams] struct {
-	Inputs   []Element[T]
-	Expected Element[T]
-	// nbDoublings is set at Define time so that the witness can be computed.
-	nbDoublings *int
+	Inputs      []Element[T]
+	Expected    Element[T]
+	nbDoublings uint
 }
 
 func (c *sumHighOverflowCircuit[T]) Define(api frontend.API) error {
@@ -28,18 +27,15 @@ func (c *sumHighOverflowCircuit[T]) Define(api frontend.API) error {
 		return err
 	}
 	inputs := make([]*Element[T], len(c.Inputs))
-	k := 0
 	for i := range c.Inputs {
 		h := &c.Inputs[i]
-		k = 0
-		for h.overflow < f.maxOverflow() {
+		for range c.nbDoublings {
 			h = f.Add(h, h)
-			k++
+		}
+		if h.overflow != f.maxOverflow() {
+			return fmt.Errorf("input %d overflow %d != max %d", i, h.overflow, f.maxOverflow())
 		}
 		inputs[i] = h
-	}
-	if c.nbDoublings != nil {
-		*c.nbDoublings = k
 	}
 	res := f.Sum(inputs...)
 	if res.overflow > f.maxOverflow() {
@@ -110,18 +106,19 @@ func testSumHighOverflow[T FieldParams](t *testing.T, native *big.Int, nbInputs 
 		vals[i] = randEmulated[T]()
 		inputs[i] = ValueOf[T](vals[i])
 	}
-	// the number of doublings depends on the field parameters, obtain it from
-	// a first run.
-	k := 0
-	_ = test.IsSolved(&sumHighOverflowCircuit[T]{Inputs: make([]Element[T], nbInputs), nbDoublings: &k},
-		&sumHighOverflowCircuit[T]{Inputs: inputs, Expected: ValueOf[T](0)}, native)
+	_, bpl := GetEffectiveFieldParams[T](native)
+	maxCarry := uint(native.BitLen()-2) - bpl
+	var k uint
+	if maxCarry > 4 {
+		k = min(maxCarry-4, maxLazyOverflow)
+	}
 	expected := new(big.Int)
 	for i := range vals {
 		expected.Add(expected, vals[i])
 	}
-	expected.Lsh(expected, uint(k))
+	expected.Lsh(expected, k)
 	expected.Mod(expected, fp.Modulus())
-	circuit := &sumHighOverflowCircuit[T]{Inputs: make([]Element[T], nbInputs)}
+	circuit := &sumHighOverflowCircuit[T]{Inputs: make([]Element[T], nbInputs), nbDoublings: k}
 	witness := &sumHighOverflowCircuit[T]{Inputs: inputs, Expected: ValueOf[T](expected)}
 	if err := test.IsSolved(circuit, witness, native); err != nil {
 		t.Fatal(err)
