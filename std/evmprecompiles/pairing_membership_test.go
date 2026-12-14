@@ -203,6 +203,94 @@ func TestECPairBLSIsOnG2OffCurveZeroY(t *testing.T) {
 	}, 0, test.WithReplacementHint(findDivE2Hint(t, fields_bls12381.GetHints(), "fields_bls12381"), divE2StrictNonzeroDenominator(blsDivE2)))
 }
 
+func mulNaiveBLSG2(Q *bls12381.G2Affine, k *big.Int) bls12381.G2Affine {
+	var acc, base bls12381.G2Jac
+	base.FromAffine(Q)
+	acc.X.SetOne()
+	acc.Y.SetOne() // Z = 0: infinity
+	for i := k.BitLen() - 1; i >= 0; i-- {
+		acc.DoubleAssign()
+		if k.Bit(i) == 1 {
+			acc.AddAssign(&base)
+		}
+	}
+	var out bls12381.G2Affine
+	out.FromJacobian(&acc)
+	return out
+}
+
+func blsG2TorsionPoint(t *testing.T, primeOrder int64) bls12381.G2Affine {
+	t.Helper()
+	x0, _ := new(big.Int).SetString("-d201000000010000", 16)
+	xPow := func(k int64) *big.Int { return new(big.Int).Exp(x0, big.NewInt(k), nil) }
+	mulC := func(c int64, v *big.Int) *big.Int { return new(big.Int).Mul(big.NewInt(c), v) }
+	h2 := new(big.Int).Set(xPow(8))
+	h2.Sub(h2, mulC(4, xPow(7)))
+	h2.Add(h2, mulC(5, xPow(6)))
+	h2.Sub(h2, mulC(4, xPow(4)))
+	h2.Add(h2, mulC(6, xPow(3)))
+	h2.Sub(h2, mulC(4, xPow(2)))
+	h2.Sub(h2, mulC(4, x0))
+	h2.Add(h2, big.NewInt(13))
+	h2.Div(h2, big.NewInt(9))
+	// Strip all powers of primeOrder from #E'(Fp²) = r·h₂ so multiplying by the
+	// prime-to-primeOrder part projects onto the primeOrder-Sylow subgroup
+	// regardless of whether it is cyclic or rank 2.
+	pBig := big.NewInt(primeOrder)
+	cofactor := new(big.Int).Mul(fr_bls12381.Modulus(), h2)
+	for new(big.Int).Mod(cofactor, pBig).Sign() == 0 {
+		cofactor.Div(cofactor, pBig)
+	}
+	var bTwist bls12381.E2
+	bTwist.A0.SetUint64(4)
+	bTwist.A1.SetUint64(4)
+	for x := uint64(1); x < 1000; x++ {
+		var xe, y2, y bls12381.E2
+		xe.A0.SetUint64(x)
+		xe.A1.SetUint64(1)
+		y2.Square(&xe).Mul(&y2, &xe).Add(&y2, &bTwist)
+		if y.Sqrt(&y2) == nil {
+			continue
+		}
+		p := bls12381.G2Affine{X: xe, Y: y}
+		q := mulNaiveBLSG2(&p, cofactor)
+		if q.IsInfinity() {
+			continue
+		}
+		for {
+			next := mulNaiveBLSG2(&q, pBig)
+			if next.IsInfinity() {
+				return q
+			}
+			q = next
+		}
+	}
+	t.Fatalf("failed to find BLS12-381 G2 point of order %d", primeOrder)
+	return bls12381.G2Affine{}
+}
+
+func TestECPairBLSIsOnG2SmallTorsion(t *testing.T) {
+	q13 := blsG2TorsionPoint(t, 13)
+	if !q13.IsOnCurve() || q13.IsInSubGroup() {
+		t.Fatal("expected on-twist off-subgroup order-13 point")
+	}
+	assign := func(e int) frontend.Circuit {
+		return &blsIsOnG2MembershipCircuit{Q: sw_bls12381.NewG2Affine(q13), Expected: e}
+	}
+	id := findDivE2Hint(t, fields_bls12381.GetHints(), "fields_bls12381")
+	t.Run("default hints", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &blsIsOnG2MembershipCircuit{}, assign, 0)
+	})
+	t.Run("nonzero 0/0 hint", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &blsIsOnG2MembershipCircuit{}, assign, 0,
+			test.WithReplacementHint(id, divE2NonzeroOnZeroByZero(blsDivE2)))
+	})
+	t.Run("strict division hint", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &blsIsOnG2MembershipCircuit{}, assign, 0,
+			test.WithReplacementHint(id, divE2StrictNonzeroDenominator(blsDivE2)))
+	})
+}
+
 // divNonzeroOnZeroByZero wraps emulated.DivHint and returns 1 when both
 // numerator and denominator vanish modulo p, instead of failing on zero
 // denominator. (Note: the default emulated.DivHint already fails on any zero

@@ -225,18 +225,32 @@ func (g2 *G2) psi2(q *G2Affine) *G2Affine {
 	}
 }
 
+// scalarMulBySeed computes [x₀]q (x₀ = -0xd201000000010000) using incomplete
+// affine formulas.
+//
+// The addition chain avoids passing through 13 (which divides the twist
+// cofactor h₂) and avoids the 13-torsion collision at the final addition by
+// using doubleN(32) + add(z, q) instead of doubleN(31) + doubleAndAdd(z, q),
+// using the same 69 E2 divisions as before. Every intermediate denominator
+// multiple is coprime to #E'(Fp²) = r·h₂ (tested in
+// TestScalarMulG2BySeedChainGCD), so no finite point of E'(Fp²) can trigger a
+// zero denominator (neither nonzero/0 nor 0/0).
 func (g2 *G2) scalarMulBySeed(q *G2Affine) *G2Affine {
-
-	z := g2.triple(q)
-	z = g2.double(z)
-	z = g2.doubleAndAdd(z, q)
-	z = g2.doubleN(z, 2)
-	z = g2.doubleAndAdd(z, q)
-	z = g2.doubleN(z, 8)
-	z = g2.doubleAndAdd(z, q)
-	z = g2.doubleN(z, 31)
-	z = g2.doubleAndAdd(z, q)
-	z = g2.doubleN(z, 16)
+	q2 := g2.double(q)        // 2
+	q4 := g2.double(q2)       // 4
+	q8 := g2.double(q4)       // 8
+	q16 := g2.double(q8)      // 16
+	q18 := g2.add(q16, q2)    // 18
+	q32 := g2.double(q16)     // 32
+	q64 := g2.double(q32)     // 64
+	q128 := g2.double(q64)    // 128
+	q192 := g2.add(q128, q64) // 192
+	z := g2.add(q192, q18)    // 210 = 0xd2
+	z = g2.doubleN(z, 7)      // 0xd2 * 2^7
+	z = g2.doubleAndAdd(z, q) // 0xd201
+	z = g2.doubleN(z, 32)     // 0xd20100000000
+	z = g2.add(z, q)          // 0xd20100000001
+	z = g2.doubleN(z, 16)     // 0xd201000000010000 = -x₀
 
 	return g2.neg(z)
 }
@@ -589,25 +603,32 @@ func (g2 *G2) curveEquation(Q *G2Affine, b *fields_bls12381.E2) (left, right *fi
 	return left, right
 }
 
-func (g2 *G2) computeTwistEquation(Q *G2Affine) (left, right *fields_bls12381.E2) {
+func (g2 *G2) computeTwistEquation(Q *G2Affine) (left, right *fields_bls12381.E2, isInfinity frontend.Variable) {
 	// Twist: Y² == X³ + aX + b, where a=0 and b=4(1+u)
 	// (X,Y) ∈ {Y² == X³ + aX + b} U (0,0)
 	// if Q=(0,0) we assign b=0 otherwise 4(1+u), and continue
-	selector := g2.api.And(g2.Ext2.IsZero(&Q.P.X), g2.Ext2.IsZero(&Q.P.Y))
-	b := g2.Ext2.Select(selector, g2.Ext2.Zero(), g2.twistB())
-	return g2.curveEquation(Q, b)
+	isInfinity = g2.api.And(g2.Ext2.IsZero(&Q.P.X), g2.Ext2.IsZero(&Q.P.Y))
+	b := g2.Ext2.Select(isInfinity, g2.Ext2.Zero(), g2.twistB())
+	left, right = g2.curveEquation(Q, b)
+	return left, right, isInfinity
 }
 
 func (g2 *G2) AssertIsOnTwist(Q *G2Affine) {
-	left, right := g2.computeTwistEquation(Q)
+	left, right, _ := g2.computeTwistEquation(Q)
 	g2.Ext2.AssertIsEqual(left, right)
 }
 
 func (g2 *G2) AssertIsOnG2(Q *G2Affine) {
-	// 1- Check Q is on the curve
-	g2.AssertIsOnTwist(Q)
+	// 1- Check Q is on the curve. (0,0) is considered on the twist.
+	left, right, isInfinity := g2.computeTwistEquation(Q)
+	g2.Ext2.AssertIsEqual(left, right)
 
-	// 2- Check Q has the right subgroup order
+	// 2- Check Q has the right subgroup order.
+	// The point at infinity (0,0) is in G2, but scalarMulBySeed uses incomplete
+	// affine formulas where (0,0) produces 0/0 slopes. Swap it for the G2
+	// generator; every finite on-twist point has all nonzero denominators in
+	// scalarMulBySeed.
+	Q = g2.Select(isInfinity, &G2Affine{P: *g2.g2Gen}, Q)
 	// [x₀]Q
 	xQ := g2.scalarMulBySeed(Q)
 	// ψ(Q)

@@ -421,7 +421,7 @@ func (pr *Pairing) AssertIsOnTwist(Q *G2Affine) {
 
 // IsOnTwist returns a boolean indicating if the G2 point is in the twist.
 func (pr *Pairing) IsOnTwist(Q *G2Affine) frontend.Variable {
-	left, right := pr.g2.computeTwistEquation(Q)
+	left, right, _ := pr.g2.computeTwistEquation(Q)
 	diff := pr.Ext2.Sub(left, right)
 	return pr.Ext2.IsZero(diff)
 }
@@ -434,19 +434,16 @@ func (pr *Pairing) AssertIsOnG2(Q *G2Affine) {
 // the prime subgroup. The point at infinity, encoded (0,0), is in G2.
 func (pr *Pairing) IsOnG2(Q *G2Affine) frontend.Variable {
 	// 1 - is Q on curve. (0,0) is considered on the twist.
-	isOnCurve := pr.IsOnTwist(Q)
-	// 2 - is Q in the subgroup
+	left, right, isInfinity := pr.g2.computeTwistEquation(Q)
+	isOnCurve := pr.Ext2.IsZero(pr.Ext2.Sub(left, right))
+	// 2 - is Q in the subgroup.
 	//
-	// The subgroup check uses incomplete affine formulas. On (0,0) a slope is
-	// 0/0, and on an off-twist point with y = 0 the first doubling divides a
-	// nonzero value by 0. In both cases the result is
-	// already determined by step 1, so we run the check on the G2 generator
-	// instead. Every multiple of the generator computed in the chain is a
-	// distinct non-zero point (the scalars are far below r), so every
-	// denominator is non-zero, every slope is uniquely determined and the
-	// substituted check returns 1. Hence the output is 1 for (0,0), 0 for an
-	// off-twist point, and the subgroup check of Q for a finite on-twist Q.
-	isInfinity := pr.api.And(pr.Ext2.IsZero(&Q.P.X), pr.Ext2.IsZero(&Q.P.Y))
+	// scalarMulBySeed uses incomplete affine formulas whose denominator
+	// multiples are all coprime to #E'(Fp²) = r·h₂ (see
+	// TestScalarMulG2BySeedChainGCD), so no finite on-twist point can trigger a
+	// zero denominator. For (0,0) and off-twist points the membership bit is
+	// already fixed by step 1 (1 and 0 respectively), so we substitute the G2
+	// generator (a finite on-twist point in G2, returning isInSubgroup = 1).
 	useQ := pr.api.And(isOnCurve, pr.api.Sub(1, isInfinity))
 	Q = pr.g2.Select(useQ, Q, &G2Affine{P: *pr.g2.g2Gen})
 	xQ := pr.g2.scalarMulBySeed(Q)
