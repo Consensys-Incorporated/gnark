@@ -8,6 +8,7 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc"
 	poseidonbls12377 "github.com/consensys/gnark-crypto/ecc/bls12-377/fr/poseidon2"
+	"github.com/consensys/gnark-crypto/field/babybear"
 	"github.com/consensys/gnark-crypto/field/koalabear"
 	"github.com/consensys/gnark-crypto/field/mamabear"
 	"github.com/consensys/gnark/frontend"
@@ -162,6 +163,7 @@ func TestPoseidon2NewRejectsWidePermutation(t *testing.T) {
 		name string
 		mod  *big.Int
 	}{
+		{"babybear", babybear.Modulus()},
 		{"koalabear", koalabear.Modulus()},
 		{"mamabear", mamabear.Modulus()},
 	}

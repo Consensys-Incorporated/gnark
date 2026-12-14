@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/consensys/gnark-crypto/field/babybear"
 	"github.com/consensys/gnark-crypto/field/koalabear"
 	"github.com/consensys/gnark-crypto/field/mamabear"
 	"github.com/consensys/gnark/constraint"
@@ -97,6 +98,7 @@ func smallFieldModuli() []struct {
 		name string
 		mod  *big.Int
 	}{
+		{"babybear", babybear.Modulus()},
 		{"koalabear", koalabear.Modulus()},
 		{"mamabear", mamabear.Modulus()},
 	}
@@ -106,7 +108,7 @@ func smallFieldModuli() []struct {
 // for the field m and checks assignment against it.
 func isSolvedWideCommitter(m *big.Int, circuit, assignment frontend.Circuit, opts ...solver.Option) error {
 	switch {
-	case m.Cmp(koalabear.Modulus()) == 0:
+	case m.Cmp(babybear.Modulus()) == 0, m.Cmp(koalabear.Modulus()) == 0:
 		return isSolvedWideCommitterGeneric[constraint.U32](m, circuit, assignment, opts...)
 	case m.Cmp(mamabear.Modulus()) == 0:
 		return isSolvedWideCommitterGeneric[constraint.U64W1](m, circuit, assignment, opts...)

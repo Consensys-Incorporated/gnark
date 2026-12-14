@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/consensys/gnark-crypto/field/babybear"
+	poseidonbabybear "github.com/consensys/gnark-crypto/field/babybear/poseidon2"
 	"github.com/consensys/gnark-crypto/field/koalabear"
 	poseidonkoalabear "github.com/consensys/gnark-crypto/field/koalabear/poseidon2"
 	"github.com/consensys/gnark-crypto/field/mamabear"
@@ -115,6 +117,54 @@ func TestKoalabearParameters(t *testing.T) {
 	require.Equal(t, ExternalMatrixPlonky3, p.ExternalMatrix)
 }
 
+// TestBabybearMatchesNative is the babybear counterpart of
+// TestMamabearMatchesNative.
+func TestBabybearMatchesNative(t *testing.T) {
+	assert := test.NewAssert(t)
+
+	params := poseidonbabybear.GetDefaultParameters()
+	width := params.Width
+	perm := poseidonbabybear.NewPermutation(width, params.NbFullRounds, params.NbPartialRounds)
+
+	state := make([]babybear.Element, width)
+	for i := range state {
+		state[i].SetUint64(uint64(i*7 + 1))
+	}
+	expected := make([]babybear.Element, width)
+	copy(expected, state)
+	require.NoError(t, perm.Permutation(expected))
+
+	in := make([]frontend.Variable, width)
+	out := make([]frontend.Variable, width)
+	for i := range state {
+		in[i] = state[i]
+		out[i] = expected[i]
+	}
+
+	err := test.IsSolved(
+		&permutationCircuit{In: make([]frontend.Variable, width), Out: make([]frontend.Variable, width)},
+		&permutationCircuit{In: in, Out: out},
+		babybear.Modulus())
+	assert.NoError(err)
+}
+
+// TestBabybearParameters checks the shape of what we hand the gadget.
+func TestBabybearParameters(t *testing.T) {
+	p, err := babybearParameters()
+	require.NoError(t, err)
+	require.Equal(t, 16, p.Width)
+	require.Equal(t, 7, p.DegreeSBox)
+	require.Equal(t, 8, p.NbFullRounds)
+	require.Equal(t, 13, p.NbPartialRounds)
+	require.Len(t, p.DiagM1, p.Width)
+	require.Len(t, p.RoundKeys, p.NbFullRounds+p.NbPartialRounds)
+	for i, d := range p.DiagM1 {
+		require.NotEqual(t, 0, d.Sign(), "DiagM1[%d] is zero", i)
+		require.Less(t, d.Cmp(babybear.Modulus()), 0, "DiagM1[%d] is not reduced", i)
+	}
+	require.Equal(t, ExternalMatrixPlonky3, p.ExternalMatrix)
+}
+
 // TestMamabearParameters checks the shape of what we hand the gadget.
 func TestMamabearParameters(t *testing.T) {
 	p, err := mamabearParameters()
@@ -220,6 +270,10 @@ func TestExternalMatrixOfRejectsUnknown(t *testing.T) {
 func TestGetDefaultParametersForFieldUnsupported(t *testing.T) {
 	_, err := GetDefaultParametersForField(mamabear.Modulus())
 	require.NoError(t, err, "mamabear should be supported")
+	_, err = GetDefaultParametersForField(koalabear.Modulus())
+	require.NoError(t, err, "koalabear should be supported")
+	_, err = GetDefaultParametersForField(babybear.Modulus())
+	require.NoError(t, err, "babybear should be supported")
 
 	// tinyfield has no poseidon2 parameters
 	_, err = GetDefaultParametersForField(mamabear.Modulus().Add(mamabear.Modulus(), mamabear.Modulus()))

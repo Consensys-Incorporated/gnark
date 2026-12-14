@@ -274,8 +274,9 @@ func randLinearCoefficients(api frontend.API, nbRow int, commitment frontend.Var
 // function for any choice of the multiplicities m_i. After clearing the
 // denominators, Schwartz-Zippel bounds the soundness error by
 // N*max(1, nbRow-1)/|K|, where N is the number of table rows plus the number
-// of queries. The degree-4 extension of KoalaBear gives |K| ≈ 2^124 and the
-// degree-3 extension of MamaBear gives |K| ≈ 2^147.
+// of queries. The degree-8 extension of BabyBear gives |K| ≈ 2^248, the
+// degree-4 extension of KoalaBear gives |K| ≈ 2^124, and the degree-3
+// extension of MamaBear gives |K| ≈ 2^147.
 //
 // It panics when the native field has no Poseidon2 parameters, or when the
 // permutation is too narrow to absorb the commitment.
