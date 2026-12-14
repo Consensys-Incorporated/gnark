@@ -3,6 +3,7 @@ package poseidon2
 import (
 	"fmt"
 	"math/big"
+	"sync"
 
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark-crypto/field/koalabear"
@@ -18,6 +19,8 @@ import (
 //
 // [GetDefaultParameters] only takes a curve ID, so it cannot reach the small
 // fields: they have no curve ID at all.
+//
+// Returned parameters may be shared across calls; callers must not modify them.
 func GetDefaultParametersForField(modulus *big.Int) (Parameters, error) {
 	if curve := utils.FieldToCurve(modulus); curve != ecc.UNKNOWN {
 		return GetDefaultParameters(curve)
@@ -31,15 +34,15 @@ func GetDefaultParametersForField(modulus *big.Int) (Parameters, error) {
 	return Parameters{}, fmt.Errorf("field %s not supported", modulus)
 }
 
-// mamabearParameters builds the in-circuit parameters from gnark-crypto's
-// mamabear Poseidon2 defaults: width 16, 6 full rounds, 21 partial rounds and a
-// degree-3 S-box.
+// mamabearParameters builds and caches the in-circuit parameters from
+// gnark-crypto's mamabear Poseidon2 defaults: width 16, 6 full rounds, 21
+// partial rounds and a degree-3 S-box.
 //
 // The round keys, the internal diagonal and the choice of external matrix are
 // all read off the gnark-crypto parameters, so no constant is transcribed here
 // and a change on that side surfaces as an error rather than as a permutation
 // which silently disagrees with the native one.
-func mamabearParameters() (Parameters, error) {
+var mamabearParameters = sync.OnceValues(func() (Parameters, error) {
 	p := poseidonmamabear.GetDefaultParameters()
 
 	diagM1, err := diagM1Of(elementsToBigInts(p.InternalMatrix()), mamabear.Modulus())
@@ -70,13 +73,13 @@ func mamabearParameters() (Parameters, error) {
 		}
 	}
 	return res, nil
-}
+})
 
-// koalabearParameters builds the in-circuit parameters from gnark-crypto's
-// koalabear Poseidon2 defaults: width 16, 6 full rounds, 21 partial rounds and a
-// degree-3 S-box. As for mamabear, everything is read off the gnark-crypto
-// parameters.
-func koalabearParameters() (Parameters, error) {
+// koalabearParameters builds and caches the in-circuit parameters from
+// gnark-crypto's koalabear Poseidon2 defaults: width 16, 6 full rounds, 21
+// partial rounds and a degree-3 S-box. As for mamabear, everything is read off
+// the gnark-crypto parameters.
+var koalabearParameters = sync.OnceValues(func() (Parameters, error) {
 	p := poseidonkoalabear.GetDefaultParameters()
 
 	diagM1, err := diagM1Of(koalabearElementsToBigInts(p.InternalMatrix()), koalabear.Modulus())
@@ -107,7 +110,7 @@ func koalabearParameters() (Parameters, error) {
 		}
 	}
 	return res, nil
-}
+})
 
 // koalabearElementsToBigInts converts a matrix of koalabear elements to big
 // integers.

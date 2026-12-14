@@ -284,16 +284,12 @@ func randLinearCofficientsExt(api frontend.API, extapi fieldextension.Field, nbR
 		// to avoid initializing the hasher.
 		return []fieldextension.Element{extapi.One()}, commitment
 	}
-	params, err := poseidon2.GetDefaultParametersForField(api.Compiler().Field())
+	perm, err := poseidon2.NewPoseidon2(api)
 	if err != nil {
 		panic(fmt.Sprintf("row coefficients for a multi-column table need a Poseidon2 permutation over the native field: %v", err))
 	}
-	perm, err := poseidon2.NewPoseidon2(api)
-	if err != nil {
-		panic(fmt.Sprintf("poseidon2: %v", err))
-	}
 	deg := extapi.Degree()
-	width := params.Width
+	width := perm.Width()
 	if len(commitment) != deg || width < deg+1 {
 		panic(fmt.Sprintf("cannot derive the row coefficient: commitment of %d limbs, extension degree %d, permutation width %d", len(commitment), deg, width))
 	}
