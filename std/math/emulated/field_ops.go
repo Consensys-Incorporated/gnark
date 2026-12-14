@@ -221,7 +221,8 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 	}
 	overflow, nbLimbs := maxOverflowAndLimbs(inputs)
 	addOverflow := uint(bits.Len(uint(len(inputs) - 1)))
-	if overflow+addOverflow > f.maxOverflow() && addOverflow <= f.maxOverflow() {
+	reducedOverflow := uint(f.smallAdditionalOverflow())
+	if overflow+addOverflow > f.maxOverflow() && reducedOverflow+addOverflow <= f.maxOverflow() {
 		// reduce the inputs which do not leave room for the additions. We
 		// copy the slice to not mutate the caller's inputs.
 		reduced := make([]*Element[T], len(inputs))
