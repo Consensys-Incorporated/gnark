@@ -206,9 +206,10 @@ func (f *Field[T]) add(a, b *Element[T], nextOverflow uint) *Element[T] {
 // where ceil(log2(n)) = bits.Len(n-1). If this would exceed the maximal
 // allowed overflow, then Sum first reduces the inputs whose overflow is too
 // large. If even the reduced inputs leave no room for the n additions, then
-// it splits the sum in two halves and combines them with [Field.Add], which
-// enforces the bound itself. Thus the overflow of the result never exceeds
-// the bound which later reductions and equality checks rely on.
+// it partitions the inputs into chunks of size 2^(maxOverflow-reducedOverflow),
+// sums each chunk, and combines the chunk sums recursively. Thus the overflow
+// of the result never exceeds the bound which later reductions and equality
+// checks rely on.
 func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 	if len(inputs) == 0 {
 		return f.Zero()
@@ -245,10 +246,20 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 	}
 	if overflow+addOverflow > f.maxOverflow() {
 		// even reduced inputs leave no room for the additions (very many
-		// inputs or a small native field). Split the sum in halves and combine
-		// them with [Field.Add], which reduces the operands as needed.
-		h := len(inputs) / 2
-		return f.Add(f.Sum(inputs[:h]...), f.Sum(inputs[h:]...))
+		// inputs or a small native field). Partition into maximal chunks of
+		// reduced-input capacity so tail chunks stay below maxOverflow and
+		// avoid redundant reductions when combining. Refresh
+		// smallAdditionalOverflow in case Reduce crossed the threshold above.
+		reducedOverflow = uint(f.smallAdditionalOverflow())
+		if f.maxOverflow() <= reducedOverflow {
+			panic(fmt.Sprintf("emulated: max overflow %d leaves no room above reduced overflow %d", f.maxOverflow(), reducedOverflow))
+		}
+		chunkSize := 1 << (f.maxOverflow() - reducedOverflow)
+		chunks := make([]*Element[T], 0, (len(inputs)+chunkSize-1)/chunkSize)
+		for i := 0; i < len(inputs); i += chunkSize {
+			chunks = append(chunks, f.Sum(inputs[i:min(i+chunkSize, len(inputs))]...))
+		}
+		return f.Sum(chunks...)
 	}
 	limbs := make([]frontend.Variable, nbLimbs)
 	for i := range limbs {
