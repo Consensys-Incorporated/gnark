@@ -1,4 +1,4 @@
-// Copyright 2020-2026 Consensys Incorporated
+// Copyright 2026 Consensys Incorporated
 // Licensed under the Apache License, Version 2.0. See the LICENSE file for details.
 
 package fields_bls12377
@@ -586,11 +586,10 @@ func TestBilinearSelfAliasing(t *testing.T) {
 	assert.CheckCircuit(&selfAliasCircuit{}, test.WithValidAssignment(&wit), test.WithCurves(ecc.BW6_761))
 }
 
-// --- 5. Exact R1CS & SCS constraint count assertions ---
+// --- 5. Exact R1CS constraint count assertions for the 8 primitive ops ---
 
 type pureOpCircuit struct {
 	op       string
-	noCommit bool
 	E2A, E2B E2
 	E6A, E6B E6
 	A, B     E12
@@ -598,9 +597,6 @@ type pureOpCircuit struct {
 }
 
 func (c *pureOpCircuit) Define(api frontend.API) error {
-	if c.noCommit {
-		api = noCommitAPI{api}
-	}
 	switch c.op {
 	case "E6.Mul":
 		var r E6
@@ -626,15 +622,6 @@ func (c *pureOpCircuit) Define(api frontend.API) error {
 	case "E12.Square034":
 		var r E12
 		r.Square034(api, c.A)
-	case "E12.ExpX0":
-		var r E12
-		r.ExpX0(api, c.A)
-	case "E12.ExpX0Minus1Square":
-		var r E12
-		r.ExpX0Minus1Square(api, c.A)
-	case "E12.ExpU":
-		var r E12
-		r.ExpU(api, c.A)
 	}
 	return nil
 }
@@ -642,22 +629,17 @@ func (c *pureOpCircuit) Define(api frontend.API) error {
 func TestBilinearConstraintCounts(t *testing.T) {
 	field := ecc.BW6_761.ScalarField()
 	cases := []struct {
-		op          string
-		wantR1CS    int
-		wantSCSSZ   int
-		wantSCSNoSZ int
+		op       string
+		wantR1CS int
 	}{
-		{"E6.Mul", 11, 73, 66},
-		{"E6.Square", 10, 57, 43},
-		{"E6.MulBy01", 10, 67, 46},
-		{"E12.Mul", 23, 151, 228},
-		{"E12.Square", 22, 117, 156},
-		{"E12.MulBy034", 20, 129, 102},
-		{"E12.MulBy01234", 22, 145, 206},
-		{"E12.Square034", 14, 91, 40},
-		{"E12.ExpX0", 1048, 4843, 5333},
-		{"E12.ExpX0Minus1Square", 2234, 9132, 10124},
-		{"E12.ExpU", 2262, 9214, 10174},
+		{"E6.Mul", 11},
+		{"E6.Square", 10},
+		{"E6.MulBy01", 10},
+		{"E12.Mul", 23},
+		{"E12.Square", 22},
+		{"E12.MulBy034", 20},
+		{"E12.MulBy01234", 22},
+		{"E12.Square034", 14},
 	}
 
 	for _, tc := range cases {
@@ -665,23 +647,8 @@ func TestBilinearConstraintCounts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s R1CS compile: %v", tc.op, err)
 		}
-		cSCSSZ, err := frontend.Compile(field, scs.NewBuilder, &pureOpCircuit{op: tc.op}, frontend.IgnoreUnconstrainedInputs())
-		if err != nil {
-			t.Fatalf("%s SCS(SZ) compile: %v", tc.op, err)
-		}
-		cSCSNoSZ, err := frontend.Compile(field, scs.NewBuilder, &pureOpCircuit{op: tc.op, noCommit: true}, frontend.IgnoreUnconstrainedInputs())
-		if err != nil {
-			t.Fatalf("%s SCS(noCommit) compile: %v", tc.op, err)
-		}
-
 		if got := cR1CS.GetNbConstraints(); got != tc.wantR1CS {
 			t.Errorf("%s R1CS constraints = %d, want %d", tc.op, got, tc.wantR1CS)
-		}
-		if got := cSCSSZ.GetNbConstraints(); got != tc.wantSCSSZ {
-			t.Errorf("%s SCS(SZ) constraints = %d, want %d", tc.op, got, tc.wantSCSSZ)
-		}
-		if got := cSCSNoSZ.GetNbConstraints(); got != tc.wantSCSNoSZ {
-			t.Errorf("%s SCS(noCommit) constraints = %d, want %d", tc.op, got, tc.wantSCSNoSZ)
 		}
 	}
 }

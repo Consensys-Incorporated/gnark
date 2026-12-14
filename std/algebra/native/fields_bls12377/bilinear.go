@@ -1,4 +1,4 @@
-// Copyright 2020-2026 Consensys Incorporated
+// Copyright 2026 Consensys Incorporated
 // Licensed under the Apache License, Version 2.0. See the LICENSE file for details.
 
 package fields_bls12377
@@ -29,7 +29,7 @@ import (
 //     E12.MulBy01234 (where b_11 = 0) omits the ∞ product and uses 22 R1CS constraints.
 //
 // All constant divisions by Lagrange denominators are pre-inverted modulo
-// api.Compiler().Field() at compile time; no in-circuit api.Div calls are used.
+// BW6-761 Fr once via sync.Once; no in-circuit api.Div calls are used.
 
 type rationalInterpTable struct {
 	n         int
@@ -45,7 +45,6 @@ var (
 	e6BilinearTable  = newRationalInterpTable(6)
 	e12BilinearTable = newRationalInterpTable(12)
 	bigOne           = big.NewInt(1)
-	bigSix           = big.NewInt(6)
 	inv6Once         sync.Once
 	inv6BW6761       *big.Int
 )
@@ -142,64 +141,50 @@ func newRationalInterpTable(n int) *rationalInterpTable {
 	}
 }
 
-// weightsForField returns the n x (2n-1) modular reconstruction weights in F_field,
-// panicking if field is nil or not coprime to the Lagrange denominators.
+// weightsForField returns the n x (2n-1) modular reconstruction weights modulo
+// BW6-761 Fr, panicking if called with any other compiler field.
 func (t *rationalInterpTable) weightsForField(field *big.Int) [][]*big.Int {
-	if field == nil {
-		panic("fields_bls12377: nil compiler field")
+	if field == nil || field.Cmp(bw6761Fr) != 0 {
+		panic(fmt.Sprintf("fields_bls12377: unsupported compiler field %v (expected BW6-761 Fr)", field))
 	}
-	if field.Cmp(bw6761Fr) == 0 {
-		t.once.Do(func() {
-			t.weights = t.computeWeights(bw6761Fr)
-		})
-		return t.weights
-	}
-	return t.computeWeights(field)
-}
-
-func (t *rationalInterpTable) computeWeights(field *big.Int) [][]*big.Int {
-	weights := make([][]*big.Int, t.n)
-	tmpNum := new(big.Int)
-	tmpInv := new(big.Int)
-	for k := 0; k < t.n; k++ {
-		weights[k] = make([]*big.Int, t.numEval)
-		for l := 0; l < t.numEval; l++ {
-			r := t.exactRats[k][l]
-			if r.Sign() == 0 {
-				continue
-			}
-			tmpNum.Mod(r.Num(), field)
-			if tmpNum.Sign() == 0 {
-				continue
-			}
-			if tmpInv.ModInverse(r.Denom(), field) == nil {
-				panic(fmt.Sprintf("fields_bls12377: Lagrange denominator %s not invertible mod %s", r.Denom(), field))
-			}
-			w := new(big.Int).Mul(tmpNum, tmpInv)
-			w.Mod(w, field)
-			if w.Sign() != 0 {
-				weights[k][l] = w
+	t.once.Do(func() {
+		weights := make([][]*big.Int, t.n)
+		tmpNum := new(big.Int)
+		tmpInv := new(big.Int)
+		for k := 0; k < t.n; k++ {
+			weights[k] = make([]*big.Int, t.numEval)
+			for l := 0; l < t.numEval; l++ {
+				r := t.exactRats[k][l]
+				if r.Sign() == 0 {
+					continue
+				}
+				tmpNum.Mod(r.Num(), bw6761Fr)
+				if tmpNum.Sign() == 0 {
+					continue
+				}
+				if tmpInv.ModInverse(r.Denom(), bw6761Fr) == nil {
+					panic(fmt.Sprintf("fields_bls12377: Lagrange denominator %s not invertible mod BW6-761 Fr", r.Denom()))
+				}
+				w := new(big.Int).Mul(tmpNum, tmpInv)
+				w.Mod(w, bw6761Fr)
+				if w.Sign() != 0 {
+					weights[k][l] = w
+				}
 			}
 		}
-	}
-	return weights
+		t.weights = weights
+	})
+	return t.weights
 }
 
 func invSixForField(field *big.Int) *big.Int {
-	if field == nil {
-		panic("fields_bls12377: nil compiler field")
+	if field == nil || field.Cmp(bw6761Fr) != 0 {
+		panic(fmt.Sprintf("fields_bls12377: unsupported compiler field %v (expected BW6-761 Fr)", field))
 	}
-	if field.Cmp(bw6761Fr) == 0 {
-		inv6Once.Do(func() {
-			inv6BW6761 = new(big.Int).ModInverse(bigSix, bw6761Fr)
-		})
-		return inv6BW6761
-	}
-	inv6 := new(big.Int).ModInverse(bigSix, field)
-	if inv6 == nil {
-		panic(fmt.Sprintf("fields_bls12377: 6 not invertible mod %s", field))
-	}
-	return inv6
+	inv6Once.Do(func() {
+		inv6BW6761 = new(big.Int).ModInverse(big.NewInt(6), bw6761Fr)
+	})
+	return inv6BW6761
 }
 
 func assignMonomialE6(e *E6, d [6]frontend.Variable) {
