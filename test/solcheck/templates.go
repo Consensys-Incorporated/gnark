@@ -89,6 +89,20 @@ func main() {
 		panic("proof is invalid")
 	}
 	fmt.Printf("gas used: verify=%d (estimate)\n", estimateGas(client, addr, calldata))
+{{- if eq .NbPublicInputs 1 }}
+
+	// The same proof must fail for a different canonical public input.
+	if input[0].Sign() == 0 {
+		input[0].SetInt64(1)
+	} else {
+		input[0].SetInt64(0)
+	}
+	valid, err = bind.Call(instance, nil, verifier.PackVerify(proofBytes, input[:]), verifier.UnpackVerify)
+	checkErr(err, "calling verifier with a changed public input")
+	if valid {
+		panic("verifier accepted a changed public input")
+	}
+{{- end }}
 {{- end }}
 }
 
