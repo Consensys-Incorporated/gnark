@@ -199,7 +199,10 @@ func Build(api frontend.API, table Table, queries Table) error {
 			return fmt.Errorf("create field extension: %w", err)
 		}
 		multicommit.WithWideCommitment(api, func(api frontend.API, commitment []frontend.Variable) error {
-			rowCoeffs, challenge := randLinearCofficientsExt(api, extapi, nbRow, fieldextension.Element(commitment))
+			rowCoeffs, challenge, err := randLinearCofficientsExt(api, extapi, nbRow, fieldextension.Element(commitment))
+			if err != nil {
+				return err
+			}
 			leftQuotientsTerms := make([]fieldextension.Element, len(table))
 			tableEntriesExts := make([]fieldextension.Element, nbRow)
 			for i := range table {
@@ -278,21 +281,21 @@ func randLinearCoefficients(api frontend.API, nbRow int, commitment frontend.Var
 // degree-4 extension of KoalaBear gives |K| ≈ 2^124, and the degree-3
 // extension of MamaBear gives |K| ≈ 2^147.
 //
-// It panics when the native field has no Poseidon2 parameters, or when the
-// permutation is too narrow to absorb the commitment.
-func randLinearCofficientsExt(api frontend.API, extapi fieldextension.Field, nbRow int, commitment fieldextension.Element) (rowCoeffs []fieldextension.Element, challenge fieldextension.Element) {
+// It returns an error when the native field has no Poseidon2 parameters, or
+// when the permutation is too narrow to absorb the commitment.
+func randLinearCofficientsExt(api frontend.API, extapi fieldextension.Field, nbRow int, commitment fieldextension.Element) (rowCoeffs []fieldextension.Element, challenge fieldextension.Element, err error) {
 	if nbRow == 1 {
 		// to avoid initializing the hasher.
-		return []fieldextension.Element{extapi.One()}, commitment
+		return []fieldextension.Element{extapi.One()}, commitment, nil
 	}
 	perm, err := poseidon2.NewPoseidon2(api)
 	if err != nil {
-		panic(fmt.Sprintf("row coefficients for a multi-column table need a Poseidon2 permutation over the native field: %v", err))
+		return nil, nil, fmt.Errorf("row coefficients for a multi-column table need a Poseidon2 permutation over the native field: %w", err)
 	}
 	deg := extapi.Degree()
 	width := perm.Width()
 	if len(commitment) != deg || width < deg+1 {
-		panic(fmt.Sprintf("cannot derive the row coefficient: commitment of %d limbs, extension degree %d, permutation width %d", len(commitment), deg, width))
+		return nil, nil, fmt.Errorf("cannot derive the row coefficient: commitment of %d limbs, extension degree %d, permutation width %d", len(commitment), deg, width)
 	}
 	state := make([]frontend.Variable, width)
 	state[0] = 2 // domain separation, as MiMC(i+1, commitment) on large fields
@@ -304,7 +307,7 @@ func randLinearCofficientsExt(api frontend.API, extapi fieldextension.Field, nbR
 		}
 	}
 	if err := perm.Permutation(state); err != nil {
-		panic(fmt.Sprintf("poseidon2 permutation: %v", err))
+		return nil, nil, fmt.Errorf("poseidon2 permutation: %w", err)
 	}
 	r := fieldextension.Element(state[:deg])
 	rowCoeffs = make([]fieldextension.Element, nbRow)
@@ -313,7 +316,7 @@ func randLinearCofficientsExt(api frontend.API, extapi fieldextension.Field, nbR
 	for i := 2; i < nbRow; i++ {
 		rowCoeffs[i] = extapi.Mul(rowCoeffs[i-1], r)
 	}
-	return rowCoeffs, commitment
+	return rowCoeffs, commitment, nil
 }
 
 func randLinearCombination(api frontend.API, rowCoeffs []frontend.Variable, row []frontend.Variable) frontend.Variable {
