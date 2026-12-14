@@ -224,12 +224,20 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 	reducedOverflow := uint(f.smallAdditionalOverflow())
 	if overflow+addOverflow > f.maxOverflow() && reducedOverflow+addOverflow <= f.maxOverflow() {
 		// reduce the inputs which do not leave room for the additions. We
-		// copy the slice to not mutate the caller's inputs.
+		// copy the slice to not mutate the caller's inputs and cache by
+		// pointer so aliased inputs (e.g. Sum(acc, acc)) are reduced once.
 		reduced := make([]*Element[T], len(inputs))
+		reducedCache := make(map[*Element[T]]*Element[T])
 		for i := range inputs {
-			reduced[i] = inputs[i]
 			if inputs[i].overflow+addOverflow > f.maxOverflow() {
-				reduced[i] = f.Reduce(inputs[i])
+				r, ok := reducedCache[inputs[i]]
+				if !ok {
+					r = f.Reduce(inputs[i])
+					reducedCache[inputs[i]] = r
+				}
+				reduced[i] = r
+			} else {
+				reduced[i] = inputs[i]
 			}
 		}
 		inputs = reduced
