@@ -172,18 +172,14 @@ func (g1 G1) triple(p *G1Affine) *G1Affine {
 	}
 }
 
+// scalarMulBySeedSquare computes [x₀²]q using incomplete affine formulas.
+//
+// Callers must ensure q is a finite point of E(Fp) with q.X ≠ 0 (i.e. neither
+// the point at infinity nor a 3-torsion point (0, ±2)). Every intermediate
+// denominator multiple in this chain is coprime to r·(h₁/3) (tested in
+// TestScalarMulBySeedSquareChainGCD), and 3 ∥ h₁, so no point of E(Fp) outside
+// E(Fp)[3] can trigger a zero denominator (neither nonzero/0 nor 0/0).
 func (g1 *G1) scalarMulBySeedSquare(q *G1Affine) *G1Affine {
-	// It computes the scalar multiplication by the seed square. It is used to
-	// verify if a point is in the subgroup of G1. However, it uses incomplete
-	// formulas and as such doesn't work for point at infinity as we get a
-	// division by zero. But as we represent the point at infinity as (0,0),
-	// then in this case we can run the computations using a dummy point (1,1)
-	// and then later replace it again with the point at infinity.
-	isInfinity := g1.api.And(g1.curveF.IsZero(&q.X), g1.curveF.IsZero(&q.Y))
-	q = &G1Affine{
-		X: *g1.curveF.Select(isInfinity, g1.curveF.One(), &q.X),
-		Y: *g1.curveF.Select(isInfinity, g1.curveF.One(), &q.Y),
-	}
 	z := g1.double(q)
 	z = g1.add(q, z)
 	z = g1.double(z)
@@ -202,34 +198,32 @@ func (g1 *G1) scalarMulBySeedSquare(q *G1Affine) *G1Affine {
 	t0 = g1.doubleAndAdd(t0, z)
 	t0 = g1.doubleN(t0, 31)
 	z = g1.add(t0, z)
+	// doubleN(33) + add(z, q) uses the same two divisions as doubleN(32) +
+	// doubleAndAdd(z, q) while avoiding the 11-torsion 0/0 collision where
+	// 2^32·t ≡ 1 (mod 11).
+	z = g1.doubleN(z, 33)
+	z = g1.add(z, q)
 	z = g1.doubleN(z, 32)
-	z = g1.doubleAndAdd(z, q)
-	z = g1.doubleN(z, 32)
-
-	z = &G1Affine{
-		X: *g1.curveF.Select(isInfinity, g1.curveF.Zero(), &z.X),
-		Y: *g1.curveF.Select(isInfinity, g1.curveF.Zero(), &z.Y),
-	}
-
 	return z
 }
 
-func (g1 *G1) computeCurveEquation(P *G1Affine) (left, right *baseEl) {
+func (g1 *G1) computeCurveEquation(P *G1Affine) (left, right *baseEl, isXZero, isInfinity frontend.Variable) {
 	// Curve: Y² == X³ + aX + b, where a=0 and b=4
 	// (X,Y) ∈ {Y² == X³ + aX + b} U (0,0)
 
 	// if P=(0,0) we assign b=0 otherwise 4, and continue
-	selector := g1.api.And(g1.curveF.IsZero(&P.X), g1.curveF.IsZero(&P.Y))
+	isXZero = g1.curveF.IsZero(&P.X)
+	isInfinity = g1.api.And(isXZero, g1.curveF.IsZero(&P.Y))
 	four := g1.curveF.NewElement("4")
-	b := g1.curveF.Select(selector, g1.curveF.Zero(), four)
+	b := g1.curveF.Select(isInfinity, g1.curveF.Zero(), four)
 
 	left = g1.curveF.Mul(&P.Y, &P.Y)
 	right = g1.curveF.Eval([][]*emulated.Element[BaseField]{{&P.X, &P.X, &P.X}, {b}}, []int{1, 1})
-	return left, right
+	return left, right, isXZero, isInfinity
 }
 
 func (g1 *G1) AssertIsOnCurve(P *G1Affine) {
-	left, right := g1.computeCurveEquation(P)
+	left, right, _, _ := g1.computeCurveEquation(P)
 	g1.curveF.AssertIsEqual(left, right)
 }
 

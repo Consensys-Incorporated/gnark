@@ -7,6 +7,8 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc"
 	bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381"
+	fp_bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381/fp"
+	fr_bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/frontend"
@@ -14,6 +16,7 @@ import (
 	"github.com/consensys/gnark/std/algebra/emulated/fields_bn254"
 	"github.com/consensys/gnark/std/algebra/emulated/sw_bls12381"
 	"github.com/consensys/gnark/std/algebra/emulated/sw_bn254"
+	limbs "github.com/consensys/gnark/std/internal/limbcomposition"
 	"github.com/consensys/gnark/std/math/emulated"
 	"github.com/consensys/gnark/test"
 )
@@ -200,13 +203,146 @@ func TestECPairBLSIsOnG2OffCurveZeroY(t *testing.T) {
 	}, 0, test.WithReplacementHint(findDivE2Hint(t, fields_bls12381.GetHints(), "fields_bls12381"), divE2StrictNonzeroDenominator(blsDivE2)))
 }
 
+// divNonzeroOnZeroByZero wraps emulated.DivHint and returns 1 when both
+// numerator and denominator vanish modulo p, instead of failing on zero
+// denominator. (Note: the default emulated.DivHint already fails on any zero
+// denominator, so running with default hints acts as the strict-division check
+// for base-field divisions.)
+func divNonzeroOnZeroByZero(mod *big.Int, inputs, outputs []*big.Int) error {
+	if len(inputs) >= 4 {
+		nbBits := uint(inputs[0].Uint64())
+		nbLimbs := int(inputs[1].Int64())
+		nbDenomLimbs := int(inputs[2].Int64())
+		nbNomLimbs := int(inputs[3].Int64())
+		if len(inputs[4:]) == nbLimbs+nbNomLimbs+nbDenomLimbs {
+			p, nom, denom := new(big.Int), new(big.Int), new(big.Int)
+			if err := limbs.Recompose(inputs[4:4+nbLimbs], nbBits, p); err == nil {
+				if err := limbs.Recompose(inputs[4+nbLimbs:4+nbLimbs+nbNomLimbs], nbBits, nom); err == nil {
+					if err := limbs.Recompose(inputs[4+nbLimbs+nbNomLimbs:], nbBits, denom); err == nil {
+						if new(big.Int).Mod(nom, p).Sign() == 0 && new(big.Int).Mod(denom, p).Sign() == 0 {
+							for i := range outputs {
+								outputs[i].SetInt64(0)
+							}
+							outputs[0].SetInt64(1)
+							return nil
+						}
+					}
+				}
+			}
+		}
+	}
+	return emulated.DivHint(mod, inputs, outputs)
+}
+
+func mulNaiveBLSG1(P *bls12381.G1Affine, k *big.Int) bls12381.G1Affine {
+	var acc, base bls12381.G1Jac
+	base.FromAffine(P)
+	acc.X.SetOne()
+	acc.Y.SetOne() // Z = 0: infinity
+	for i := k.BitLen() - 1; i >= 0; i-- {
+		acc.DoubleAssign()
+		if k.Bit(i) == 1 {
+			acc.AddAssign(&base)
+		}
+	}
+	var out bls12381.G1Affine
+	out.FromJacobian(&acc)
+	return out
+}
+
+func blsG1TorsionPoint(t *testing.T, order int64) bls12381.G1Affine {
+	t.Helper()
+	x0, _ := new(big.Int).SetString("-d201000000010000", 16)
+	// E(Fp) ≅ Z_r × Z_n × Z_{3n} with n = |x₀-1|/3, so the group exponent is r·|x₀-1|.
+	exp := new(big.Int).Abs(new(big.Int).Sub(x0, big.NewInt(1)))
+	exp.Mul(exp, fr_bls12381.Modulus())
+	if new(big.Int).Mod(exp, big.NewInt(order)).Sign() != 0 {
+		t.Fatalf("order %d does not divide exponent of E(Fp)", order)
+	}
+	cofactor := new(big.Int).Div(exp, big.NewInt(order))
+	four := new(fp_bls12381.Element).SetUint64(4)
+	for x := uint64(1); x < 1000; x++ {
+		var xe, y2, y fp_bls12381.Element
+		xe.SetUint64(x)
+		y2.Square(&xe).Mul(&y2, &xe).Add(&y2, four)
+		if y2.Legendre() != 1 {
+			continue
+		}
+		y.Sqrt(&y2)
+		p := bls12381.G1Affine{X: xe, Y: y}
+		q := mulNaiveBLSG1(&p, cofactor)
+		if !q.IsInfinity() {
+			chk := mulNaiveBLSG1(&q, big.NewInt(order))
+			if !chk.IsInfinity() {
+				t.Fatalf("constructed point does not have order %d", order)
+			}
+			return q
+		}
+	}
+	t.Fatalf("failed to find BLS12-381 G1 point of order %d", order)
+	return bls12381.G1Affine{}
+}
+
+func TestECPairBLSIsOnG1Infinity(t *testing.T) {
+	assign := func(e int) frontend.Circuit {
+		return &blsIsOnG1MembershipCircuit{P: sw_bls12381.NewG1Affine(bls12381.G1Affine{}), Expected: e}
+	}
+	t.Run("default strict hints", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &blsIsOnG1MembershipCircuit{}, assign, 1)
+	})
+	t.Run("nonzero 0/0 hint", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &blsIsOnG1MembershipCircuit{}, assign, 1,
+			test.WithReplacementHint(solver.GetHintID(emulated.DivHint), divNonzeroOnZeroByZero))
+	})
+}
+
 func TestECPairBLSIsOnG1OffCurveZeroY(t *testing.T) {
 	var P bls12381.G1Affine
 	P.X.SetOne() // (1, 0) is not on the curve
 	if P.IsOnCurve() {
 		t.Fatal("test point is on the curve")
 	}
-	assertUniqueMembershipBit(t, &blsIsOnG1MembershipCircuit{}, func(e int) frontend.Circuit {
+	assign := func(e int) frontend.Circuit {
 		return &blsIsOnG1MembershipCircuit{P: sw_bls12381.NewG1Affine(P), Expected: e}
-	}, 0)
+	}
+	t.Run("default strict hints", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &blsIsOnG1MembershipCircuit{}, assign, 0)
+	})
+	t.Run("nonzero 0/0 hint", func(t *testing.T) {
+		assertUniqueMembershipBit(t, &blsIsOnG1MembershipCircuit{}, assign, 0,
+			test.WithReplacementHint(solver.GetHintID(emulated.DivHint), divNonzeroOnZeroByZero))
+	})
+}
+
+func TestECPairBLSIsOnG1SmallTorsion(t *testing.T) {
+	var t3pos, t3neg bls12381.G1Affine
+	t3pos.Y.SetUint64(2) // (0, 2): order 3
+	t3neg.Neg(&t3pos)    // (0, -2): order 3
+	t11 := blsG1TorsionPoint(t, 11)
+
+	cases := []struct {
+		name string
+		p    bls12381.G1Affine
+	}{
+		{"order3_pos", t3pos},
+		{"order3_neg", t3neg},
+		{"order11", t11},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.p.IsOnCurve() || tc.p.IsInSubGroup() {
+				t.Fatalf("%s: expected on-curve off-subgroup point", tc.name)
+			}
+			assign := func(e int) frontend.Circuit {
+				return &blsIsOnG1MembershipCircuit{P: sw_bls12381.NewG1Affine(tc.p), Expected: e}
+			}
+			t.Run("default strict hints", func(t *testing.T) {
+				assertUniqueMembershipBit(t, &blsIsOnG1MembershipCircuit{}, assign, 0)
+			})
+			t.Run("nonzero 0/0 hint", func(t *testing.T) {
+				assertUniqueMembershipBit(t, &blsIsOnG1MembershipCircuit{}, assign, 0,
+					test.WithReplacementHint(solver.GetHintID(emulated.DivHint), divNonzeroOnZeroByZero))
+			})
+		})
+	}
 }

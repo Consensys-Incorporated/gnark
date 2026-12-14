@@ -158,3 +158,103 @@ func TestAssertIsOnG1(t *testing.T) {
 	assert.CheckCircuit(&assertIsOnG1Circuit{}, test.WithInvalidAssignment(onG1Witness(notOnCurve)),
 		test.WithCurves(ecc.BN254), test.NoProverChecks())
 }
+
+// TestScalarMulBySeedSquareChainGCD verifies the algebraic invariants relied on
+// by [Pairing.IsOnG1]:
+//  1. 3 ∥ h₁ and -16 is not a cube mod p, so E(Fp)[3] = {O, (0, 2), (0, -2)}.
+//  2. Every denominator multiple in [G1.scalarMulBySeedSquare] is nonzero and
+//     coprime to r·(h₁/3), so no finite point of E(Fp) with X ≠ 0 can hit a
+//     zero denominator.
+//  3. The norm of 1 + x₀²ϕ is r (coprime to h₁), so P = -[x₀²]ϕ(P) is exact.
+func TestScalarMulBySeedSquareChainGCD(t *testing.T) {
+	x0, ok := new(big.Int).SetString("-d201000000010000", 16)
+	if !ok {
+		t.Fatal("parse seed")
+	}
+	x0Sq := new(big.Int).Mul(x0, x0)
+	x0Minus1 := new(big.Int).Sub(x0, big.NewInt(1))
+	h1 := new(big.Int).Mul(x0Minus1, x0Minus1)
+	h1.Div(h1, big.NewInt(3))
+	r := new(big.Int).Sub(new(big.Int).Mul(x0Sq, x0Sq), x0Sq)
+	r.Add(r, big.NewInt(1))
+
+	// Check 3 ∥ h₁ and -16 is a cubic non-residue mod p.
+	if new(big.Int).Mod(h1, big.NewInt(9)).Cmp(big.NewInt(3)) != 0 {
+		t.Fatalf("expected 3 ∥ h1, got h1 mod 9 = %s", new(big.Int).Mod(h1, big.NewInt(9)))
+	}
+	p := fp_bls12381.Modulus()
+	neg16 := new(big.Int).Sub(p, big.NewInt(16))
+	exp := new(big.Int).Sub(p, big.NewInt(1))
+	exp.Div(exp, big.NewInt(3))
+	if new(big.Int).Exp(neg16, exp, p).Cmp(big.NewInt(1)) == 0 {
+		t.Fatal("-16 is unexpectedly a cube mod p; E(Fp)[3] would have points with X != 0")
+	}
+
+	// Norm of 1 + x0^2*phi over Z[phi]/(phi^2 + phi + 1) is 1 - x0^2 + x0^4 == r.
+	if new(big.Int).GCD(nil, nil, r, h1).Cmp(big.NewInt(1)) != 0 {
+		t.Fatal("expected gcd(r, h1) == 1")
+	}
+
+	mod := new(big.Int).Mul(r, new(big.Int).Div(h1, big.NewInt(3)))
+	checkDenom := func(step string, v *big.Int) {
+		t.Helper()
+		if v.Sign() == 0 {
+			t.Fatalf("%s: zero denominator multiple", step)
+		}
+		absV := new(big.Int).Abs(v)
+		if g := new(big.Int).GCD(nil, nil, absV, mod); g.Cmp(big.NewInt(1)) != 0 {
+			t.Fatalf("%s: denominator multiple %s shares factor %s with r*(h1/3)", step, absV, g)
+		}
+	}
+	dbl := func(step string, a *big.Int) *big.Int {
+		checkDenom(step+":a", a)
+		twoA := new(big.Int).Lsh(a, 1)
+		checkDenom(step+":2a", twoA)
+		return twoA
+	}
+	dblN := func(step string, a *big.Int, n int) *big.Int {
+		for range n {
+			a = dbl(step, a)
+		}
+		return a
+	}
+	add := func(step string, a, b *big.Int) *big.Int {
+		checkDenom(step+":a-b", new(big.Int).Sub(a, b))
+		checkDenom(step+":a+b", new(big.Int).Add(a, b))
+		return new(big.Int).Add(a, b)
+	}
+	daa := func(step string, a, b *big.Int) *big.Int {
+		checkDenom(step+":a-b", new(big.Int).Sub(a, b))
+		checkDenom(step+":a+b", new(big.Int).Add(a, b))
+		checkDenom(step+":b", b)
+		res := new(big.Int).Add(new(big.Int).Lsh(a, 1), b)
+		checkDenom(step+":2a+b", res)
+		return res
+	}
+
+	q := big.NewInt(1)
+	z := dbl("1", q)
+	z = add("2", q, z)
+	z = dbl("3", z)
+	z = daa("4", z, q)
+	z = dblN("5", z, 2)
+	z = daa("6", z, q)
+	z = dblN("7", z, 8)
+	z = daa("8", z, q)
+	t0 := dbl("9", z)
+	t0 = add("10", z, t0)
+	t0 = dbl("11", t0)
+	t0 = daa("12", t0, z)
+	t0 = dblN("13", t0, 2)
+	t0 = daa("14", t0, z)
+	t0 = dblN("15", t0, 8)
+	t0 = daa("16", t0, z)
+	t0 = dblN("17", t0, 31)
+	z = add("18", t0, z)
+	z = dblN("19", z, 33)
+	z = add("20", z, q)
+	z = dblN("21", z, 32)
+	if z.Cmp(x0Sq) != 0 {
+		t.Fatalf("chain computed %s, want x0^2 = %s", z, x0Sq)
+	}
+}
