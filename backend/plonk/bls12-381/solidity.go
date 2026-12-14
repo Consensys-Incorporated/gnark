@@ -30,15 +30,18 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
 
   uint256 private constant R_MOD = 52435875175126190479447740508185965837690552500527637822603658699938581184513;
   uint256 private constant R_MOD_MINUS_ONE = 52435875175126190479447740508185965837690552500527637822603658699938581184512;
+  // Pair the positive folded opening proof with the negation of the second SRS point.
   {{ range $index, $element := .Vk.Kzg.G2 }}
-  uint256 private constant G2_SRS_{{ $index }}_X_0_lo = {{ (fpstr_lo $element.X.A0) }};
-	uint256 private constant G2_SRS_{{ $index }}_X_0_hi = {{ (fpstr_hi $element.X.A0) }};
-  uint256 private constant G2_SRS_{{ $index }}_X_1_lo = {{ (fpstr_lo $element.X.A1) }};
-  uint256 private constant G2_SRS_{{ $index }}_X_1_hi = {{ (fpstr_hi $element.X.A1) }};
-  uint256 private constant G2_SRS_{{ $index }}_Y_0_lo = {{ (fpstr_lo $element.Y.A0) }};
-  uint256 private constant G2_SRS_{{ $index }}_Y_0_hi = {{ (fpstr_hi $element.Y.A0) }};
-  uint256 private constant G2_SRS_{{ $index }}_Y_1_lo = {{ (fpstr_lo $element.Y.A1) }};
-  uint256 private constant G2_SRS_{{ $index }}_Y_1_hi = {{ (fpstr_hi $element.Y.A1) }};
+  {{- $name := printf "G2_SRS_%d" $index }}
+  {{- if eq $index 1 }}{{ $element = negG2 $element }}{{ $name = "G2_SRS_1_NEG" }}{{ end }}
+  uint256 private constant {{ $name }}_X_0_lo = {{ (fpstr_lo $element.X.A0) }};
+	uint256 private constant {{ $name }}_X_0_hi = {{ (fpstr_hi $element.X.A0) }};
+  uint256 private constant {{ $name }}_X_1_lo = {{ (fpstr_lo $element.X.A1) }};
+  uint256 private constant {{ $name }}_X_1_hi = {{ (fpstr_hi $element.X.A1) }};
+  uint256 private constant {{ $name }}_Y_0_lo = {{ fpstr_lo $element.Y.A0 }};
+  uint256 private constant {{ $name }}_Y_0_hi = {{ fpstr_hi $element.Y.A0 }};
+  uint256 private constant {{ $name }}_Y_1_lo = {{ fpstr_lo $element.Y.A1 }};
+  uint256 private constant {{ $name }}_Y_1_hi = {{ fpstr_hi $element.Y.A1 }};
   {{ end }}
   uint256 private constant G1_SRS_X_lo = {{ fpstr_lo .Vk.Kzg.G1.X }};
 	uint256 private constant G1_SRS_X_hi = {{ fpstr_hi .Vk.Kzg.G1.X }};
@@ -182,7 +185,11 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
 
   // -------- precompiles
   uint8 private constant SHA2 = 0x2;
+  {{- $usesModExp := or (gt .Vk.NbPublicVariables 1) (gt (len .Vk.CommitmentConstraintIndexes) 0) }}
+  {{- if $usesModExp }}
   uint8 private constant MOD_EXP = 0x5;
+  {{- end }}
+  uint8 private constant BLS12_ADD_G1 = 0x0b;
   uint8 private constant BLS12_MSM_G1 = 0x0c;
   uint8 private constant BLS12_PAIR = 0x0f;
 {{- if .Cfg.Constants }}
@@ -220,20 +227,14 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
       prev_challenge_non_reduced := derive_alpha(proof.offset, prev_challenge_non_reduced)
       derive_zeta(proof.offset, prev_challenge_non_reduced)
 
-      // evaluation of Z=Xⁿ-1 at ζ, we save this value
-      let zeta := mload(add(mem, STATE_ZETA))
-      let zeta_power_n_minus_one := addmod(pow(zeta, VK_DOMAIN_SIZE, freeMem), sub(R_MOD, 1), R_MOD)
-      mstore(add(mem, STATE_ZETA_POWER_N_MINUS_ONE), zeta_power_n_minus_one)
-
       // public inputs contribution
-      let l_pi := sum_pi_wo_api_commit(public_inputs.offset, public_inputs.length, freeMem)
+      let l_pi := evaluate_public_inputs(public_inputs.offset, public_inputs.length, freeMem)
       {{ if (gt (len .Vk.CommitmentConstraintIndexes) 0 ) -}}
       let l_pi_commit := sum_pi_commit(proof.offset, public_inputs.length, freeMem)
       l_pi := addmod(l_pi_commit, l_pi, R_MOD)
       {{ end -}}
       mstore(add(mem, STATE_PI), l_pi)
 
-      compute_alpha_square_lagrange_0()
       compute_zeta_powers_n_plus_two()
       compute_commitment_linearised_polynomial(proof.offset)
       compute_opening_linearised_polynomial(proof.offset)
@@ -253,6 +254,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         revert(ptError, 0x64)
       }
 
+      {{- if $usesModExp }}
       /// Called when an exponentiation mod r fails
       function error_mod_exp() {
         let ptError := mload(0x40)
@@ -262,6 +264,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         mstore(add(ptError, 0x44), "error mod exp")
         revert(ptError, 0x64)
       }
+      {{- end }}
 
       /// Called when an operation on BLS12-381 fails
       /// @dev for instance when calling EcMul on a point not on BLS12-381.
@@ -646,21 +649,35 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
 
       // BEGINNING compute_pi -------------------------------------------------
 
-      /// sum_pi_wo_api_commit computes the public inputs contributions,
-      /// except for the public inputs coming from the custom gate
+      /// Evaluate ordinary public inputs and store ζⁿ − 1 and α²L₀(ζ) for
+      /// the commitment contribution, quotient folding and linearization.
       /// @param ins pointer to the public inputs
       /// @param n number of public inputs
       /// @param mPtr free memory
       /// @return pi_wo_commit public inputs contribution (except the public inputs coming from the custom gate)
-      function sum_pi_wo_api_commit(ins, n, mPtr)->pi_wo_commit {
+      function evaluate_public_inputs(ins, n, mPtr)->pi_wo_commit {
         
         let state := mload(0x40)
         let z := mload(add(state, STATE_ZETA))
-        let zpnmo := mload(add(state, STATE_ZETA_POWER_N_MINUS_ONE))
+        let zn := z
+        {{- if le .Vk.NbPublicVariables 1 }}
+        // L₀(z) = (1/n) ∏ (1 + z^(2^i)), using the same squares as z^n.
+        let l0 := VK_INV_DOMAIN_SIZE
+        {{- end }}
+        for { let stride := 1 } lt(stride, VK_DOMAIN_SIZE) { stride := shl(1, stride) } {
+          {{- if le .Vk.NbPublicVariables 1 }}
+          l0 := mulmod(l0, add(1, zn), R_MOD)
+          {{- end }}
+          zn := mulmod(zn, zn, R_MOD)
+        }
+        let zpnmo := addmod(zn, sub(R_MOD, 1), R_MOD)
+        mstore(add(state, STATE_ZETA_POWER_N_MINUS_ONE), zpnmo)
 
+        {{- if gt .Vk.NbPublicVariables 1 }}
         let li := mPtr
         batch_compute_lagranges_at_z(z, zpnmo, n, li)
 
+        store_alpha_square_lagrange_0(mload(li))
         let tmp := 0
         for {let i:=0} lt(i,n) {i:=add(i,1)}
         {
@@ -669,9 +686,17 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
           li := add(li, 0x20)
           ins := add(ins, 0x20)
         }
-        
+        {{- else }}
+        // At ζ = 1 the product gives 1. Match the Go verifier, which inverts ζ − 1 as 0.
+        if eq(z, 1) { l0 := 0 }
+        store_alpha_square_lagrange_0(l0)
+        {{- if eq .Vk.NbPublicVariables 1 }}
+        pi_wo_commit := mulmod(l0, calldataload(ins), R_MOD)
+        {{- end }}
+        {{- end }}
       }
 
+      {{- if gt .Vk.NbPublicVariables 1 }}
       /// batch_compute_lagranges_at_z computes [L_0(z), .., L_{n-1}(z)]
       /// @param z point at which the Lagranges are evaluated
       /// @param zpnmo ζⁿ-1
@@ -728,6 +753,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
           ins := sub(ins, 0x20)
         }
       }
+      {{- end }}
 
       {{ if (gt (len .Vk.CommitmentConstraintIndexes) 0 )}}
       /// Public inputs (the ones coming from the custom gate) contribution
@@ -877,25 +903,11 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
       {{ end }}
       // END compute_pi -------------------------------------------------
 
-      /// @notice compute α² * 1/n * (ζ{n}-1)/(ζ - 1) where
-      /// *  α = challenge derived in derive_gamma_beta_alpha_zeta
-      /// * n = vk_domain_size
-      /// * ω = vk_omega (generator of the multiplicative cyclic group of order n in (ℤ/rℤ)*)
-      /// * ζ = zeta (challenge derived with Fiat Shamir)
-      function compute_alpha_square_lagrange_0() {   
+      /// Store α²L₀(ζ) before the Lagrange scratch space is reused.
+      function store_alpha_square_lagrange_0(l0) {
         let state := mload(0x40)
-        let mPtr := add(mload(0x40), STATE_LAST_MEM)
-
-        let res := mload(add(state, STATE_ZETA_POWER_N_MINUS_ONE))
-        let den := addmod(mload(add(state, STATE_ZETA)), sub(R_MOD, 1), R_MOD)
-        den := pow(den, sub(R_MOD, 2), mPtr)
-        den := mulmod(den, VK_INV_DOMAIN_SIZE, R_MOD)
-        res := mulmod(den, res, R_MOD)
-
-        let l_alpha := mload(add(state, STATE_ALPHA))
-        res := mulmod(res, l_alpha, R_MOD)
-        res := mulmod(res, l_alpha, R_MOD)
-        mstore(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0), res)
+        let alpha := mload(add(state, STATE_ALPHA))
+        mstore(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0), mulmod(mulmod(alpha, alpha, R_MOD), l0, R_MOD))
       }
 
       /// @notice follows alg. p.13 of https://eprint.iacr.org/2019/953.pdf
@@ -930,40 +942,33 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
 
         let folded_digests := mPtr
         mcopy(folded_digests, add(state, STATE_FOLDED_DIGESTS), 0x80)
-        mstore(add(folded_digests, 0x80), 1)
-        store_point_calldata(add(folded_digests, 0xa0), add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X))
-        mstore(add(folded_digests, 0x120), random)
-        store_point(add(folded_digests, 0x140), G1_SRS_X_hi, G1_SRS_X_lo, G1_SRS_Y_hi, G1_SRS_Y_lo)
-        mstore(add(folded_digests, 0x1c0), sub(R_MOD, mload(folded_evals)))
-        store_point_calldata(add(folded_digests, 0x1e0), add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X))
-        mstore(add(folded_digests, 0x260), mload(add(state, STATE_ZETA)))
-        store_point_calldata(add(folded_digests, 0x280), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X))
+        store_point_calldata(add(folded_digests, 0x80), add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X))
+        mstore(add(folded_digests, 0x100), random)
+        store_point(add(folded_digests, 0x120), G1_SRS_X_hi, G1_SRS_X_lo, G1_SRS_Y_hi, G1_SRS_Y_lo)
+        mstore(add(folded_digests, 0x1a0), sub(R_MOD, mload(folded_evals)))
+        store_point_calldata(add(folded_digests, 0x1c0), add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X))
+        mstore(add(folded_digests, 0x240), mload(add(state, STATE_ZETA)))
+        store_point_calldata(add(folded_digests, 0x260), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X))
         let zeta_omega := mulmod(mload(add(state, STATE_ZETA)), VK_OMEGA, R_MOD)
-        mstore(add(folded_digests, 0x300), mulmod(random, zeta_omega, R_MOD))
-        let l_success := staticcall(gas(), BLS12_MSM_G1, folded_digests, 0x320, folded_digests, 0x80)
-        if iszero(l_success){
-          error_ec_op()
-        }
+        mstore(add(folded_digests, 0x2e0), mulmod(random, zeta_omega, R_MOD))
+        add_msm(folded_digests, 0x280, folded_digests)
 
+        // Both openings passed the preceding subgroup-checking MSM.
         let folded_quotients := add(mPtr, 0x180)
         store_point_calldata(folded_quotients, add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X))
-        mstore(add(folded_quotients, 0x80), sub(R_MOD, 1))
-        store_point_calldata(add(folded_quotients, 0xa0), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X))
-        mstore(add(folded_quotients, 0x120), sub(R_MOD, random))
-        l_success := staticcall(gas(), BLS12_MSM_G1, folded_quotients, 0x140, folded_quotients, 0x80)
-        if iszero(l_success){
-          error_ec_op()
-        }
+        store_point_calldata(add(folded_quotients, 0x80), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X))
+        mstore(add(folded_quotients, 0x100), random)
+        add_msm(folded_quotients, 0xa0, folded_quotients)
       
         store_point(add(mPtr,  0x80), G2_SRS_0_X_0_hi, G2_SRS_0_X_0_lo, G2_SRS_0_X_1_hi, G2_SRS_0_X_1_lo)
         store_point(add(mPtr, 0x100), G2_SRS_0_Y_0_hi, G2_SRS_0_Y_0_lo, G2_SRS_0_Y_1_hi, G2_SRS_0_Y_1_lo)
-        store_point(add(mPtr, 0x200), G2_SRS_1_X_0_hi, G2_SRS_1_X_0_lo, G2_SRS_1_X_1_hi, G2_SRS_1_X_1_lo)
-        store_point(add(mPtr, 0x280), G2_SRS_1_Y_0_hi, G2_SRS_1_Y_0_lo, G2_SRS_1_Y_1_hi, G2_SRS_1_Y_1_lo)
-        l_success := staticcall(gas(), BLS12_PAIR, mPtr, 0x300, mPtr, 0x20)
-        if iszero(l_success) {
+        store_point(add(mPtr, 0x200), G2_SRS_1_NEG_X_0_hi, G2_SRS_1_NEG_X_0_lo, G2_SRS_1_NEG_X_1_hi, G2_SRS_1_NEG_X_1_lo)
+        store_point(add(mPtr, 0x280), G2_SRS_1_NEG_Y_0_hi, G2_SRS_1_NEG_Y_0_lo, G2_SRS_1_NEG_Y_1_hi, G2_SRS_1_NEG_Y_1_lo)
+        let l_success := staticcall(gas(), BLS12_PAIR, mPtr, 0x300, mPtr, 0x20)
+        if iszero(and(l_success, eq(returndatasize(), 0x20))) {
           error_pairing()
         }
-        mstore(add(state, STATE_SUCCESS), mload(mPtr))
+        mstore(add(state, STATE_SUCCESS), eq(mload(mPtr), 1))
       }
 
       /// @notice Fold the opening proofs at ζ:
@@ -982,7 +987,6 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         {{ $offset = 0x00 }}
         mstore(add(state, STATE_FOLDED_CLAIMED_VALUES), mload(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA)))
         mcopy(mPtr, add(state, STATE_LINEARISED_POLYNOMIAL), 0x80){{ $offset = add $offset 0x80 }}
-        mstore(add(mPtr, {{ hex $offset }}), 1){{ $offset = add $offset 0x20 }}
 
         fr_acc_mul_calldata(add(state, STATE_FOLDED_CLAIMED_VALUES), add(aproof, PROOF_L_AT_ZETA), acc_gamma)
         store_point_calldata(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_L_COM_X)){{ $offset = add $offset 0x80 }}
@@ -1019,10 +1023,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         {{ end -}}
         {{ end }}
         
-        let l_success := staticcall(gas(), BLS12_MSM_G1, mPtr, {{ hex $offset }}, add(state, STATE_FOLDED_DIGESTS), 0x80)
-        if iszero(l_success){
-          error_ec_op()
-        }
+        add_msm(mPtr, {{ hex (sub $offset 0x80) }}, add(state, STATE_FOLDED_DIGESTS))
         
       }
 
@@ -1160,11 +1161,11 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         let state := mload(0x40)
         let mPtr := add(mload(0x40), STATE_LAST_MEM)
         {{ $offset = 0 }}
+        store_point(add(mPtr, {{ hex $offset }}), VK_QK_COM_X_hi, VK_QK_COM_X_lo, VK_QK_COM_Y_hi, VK_QK_COM_Y_lo){{ $offset = add $offset 0x80 }}
         store_point(add(mPtr, {{ hex $offset }}), VK_QL_COM_X_hi, VK_QL_COM_X_lo, VK_QL_COM_Y_hi, VK_QL_COM_Y_lo){{ $offset = add $offset 0xa0 }}
         store_point(add(mPtr, {{ hex $offset }}), VK_QR_COM_X_hi, VK_QR_COM_X_lo, VK_QR_COM_Y_hi, VK_QR_COM_Y_lo){{ $offset = add $offset 0xa0 }}
         store_point(add(mPtr, {{ hex $offset }}), VK_QM_COM_X_hi, VK_QM_COM_X_lo, VK_QM_COM_Y_hi, VK_QM_COM_Y_lo){{ $offset = add $offset 0xa0 }}
         store_point(add(mPtr, {{ hex $offset }}), VK_QO_COM_X_hi, VK_QO_COM_X_lo, VK_QO_COM_Y_hi, VK_QO_COM_Y_lo){{ $offset = add $offset 0xa0 }}
-        store_point(add(mPtr, {{ hex $offset }}), VK_QK_COM_X_hi, VK_QK_COM_X_lo, VK_QK_COM_Y_hi, VK_QK_COM_Y_lo){{ $offset = add $offset 0xa0 }}
         store_point(add(mPtr, {{ hex $offset }}), VK_S3_COM_X_hi, VK_S3_COM_X_lo, VK_S3_COM_Y_hi, VK_S3_COM_Y_lo){{ $offset = add $offset 0xa0 }}
         store_point_calldata(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X)){{ $offset = add $offset 0xa0 }}
         store_point_calldata(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_H_0_COM_X)){{ $offset = add $offset 0xa0 }}
@@ -1183,12 +1184,11 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         let o := calldataload(add(aproof, PROOF_O_AT_ZETA))
         let h_zeta := mload(add(state, STATE_ZETA_POWER_N_MINUS_ONE))
         h_zeta := sub(R_MOD, h_zeta)
-        {{ $offset = 0x80 }}
+        {{ $offset = 0x100 }}
         mstore(add(mPtr, {{ hex $offset }}), l){{ $offset = add $offset 0xa0 }}
         mstore(add(mPtr, {{ hex $offset }}), r){{ $offset = add $offset 0xa0 }}
         mstore(add(mPtr, {{ hex $offset }}), rl){{ $offset = add $offset 0xa0 }}
         mstore(add(mPtr, {{ hex $offset }}), o){{ $offset = add $offset 0xa0 }}
-        mstore(add(mPtr, {{ hex $offset }}), 1){{ $offset = add $offset 0xa0 }}
         mstore(add(mPtr, {{ hex $offset }}), s1){{ $offset = add $offset 0xa0 }}
         mstore(add(mPtr, {{ hex $offset }}), coeff_z){{ $offset = add $offset 0xa0 }}
         mstore(add(mPtr, {{ hex $offset }}), h_zeta){{ $offset = add $offset 0xa0 }}
@@ -1201,11 +1201,18 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         {{- end }}
         {{- end }}
         {{ $offset = sub $offset 0x80 }}
-        let l_success := staticcall(gas(), BLS12_MSM_G1, mPtr, {{ hex $offset }}, add(state, STATE_LINEARISED_POLYNOMIAL), 0x80)
-        if iszero(l_success){
-          error_ec_op()
-        }
+        add_msm(mPtr, {{ hex (sub $offset 0x80) }}, add(state, STATE_LINEARISED_POLYNOMIAL))
 
+      }
+
+      /// buf contains a subgroup point followed by size bytes of (point, scalar) pairs.
+      /// The first point is fixed by the key or has already passed a subgroup-checking MSM.
+      function add_msm(buf, size, dst) {
+        let terms := add(buf, 0x80)
+        let ok := staticcall(gas(), BLS12_MSM_G1, terms, size, terms, 0x80)
+        if iszero(and(ok, eq(returndatasize(), 0x80))) { error_ec_op() }
+        ok := staticcall(gas(), BLS12_ADD_G1, buf, 0x100, dst, 0x80)
+        if iszero(and(ok, eq(returndatasize(), 0x80))) { error_ec_op() }
       }
 
       /// @notice stores a point at dst, from src. The point in src is stored
@@ -1235,9 +1242,9 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
       /// @notice computes ζⁿ⁺² and ζ²⁽ⁿ⁺²⁾
       function compute_zeta_powers_n_plus_two() {
         let state := mload(0x40)
-        let n_plus_two := add(VK_DOMAIN_SIZE, 2)
-        let mPtr := add(mload(0x40), STATE_LAST_MEM)
-        let zeta_power_n_plus_two := pow(mload(add(state, STATE_ZETA)), n_plus_two, mPtr)
+        let z := mload(add(state, STATE_ZETA))
+        let zeta_n := addmod(mload(add(state, STATE_ZETA_POWER_N_MINUS_ONE)), 1, R_MOD)
+        let zeta_power_n_plus_two := mulmod(zeta_n, mulmod(z, z, R_MOD), R_MOD)
         let zeta_power_n_plus_two_square := mulmod(zeta_power_n_plus_two, zeta_power_n_plus_two, R_MOD)
         let h_zeta := mload(add(state, STATE_ZETA_POWER_N_MINUS_ONE))
         h_zeta := sub(R_MOD, h_zeta)
@@ -1297,6 +1304,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         mstore(dst, addmod(mload(dst), tmp, R_MOD))
       }
 
+      {{- if $usesModExp }}
       /// @param x element to exponentiate
       /// @param e exponent
       /// @param mPtr free memory
@@ -1314,6 +1322,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         }
         res := mload(mPtr)
       }
+      {{- end }}
     }
 		return success;
 	}

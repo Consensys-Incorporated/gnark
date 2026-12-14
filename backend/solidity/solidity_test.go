@@ -31,6 +31,35 @@ func (c *noCommitCircuit) Define(api frontend.API) error {
 	return nil
 }
 
+// The Solidity verifier takes a different Lagrange evaluation path with at most one public input.
+type squareCircuit struct {
+	Root   frontend.Variable
+	Public []frontend.Variable `gnark:",public"`
+}
+
+func (c *squareCircuit) Define(api frontend.API) error {
+	square := api.Mul(c.Root, c.Root)
+	api.AssertIsEqual(square, 9)
+	for _, y := range c.Public {
+		api.AssertIsEqual(y, square)
+	}
+	return nil
+}
+
+func TestPlonkSmallPublicWitness(t *testing.T) {
+	for n := 0; n <= 1; n++ {
+		t.Run(fmt.Sprintf("inputs=%d", n), func(t *testing.T) {
+			circuit := &squareCircuit{Public: make([]frontend.Variable, n)}
+			assignment := &squareCircuit{Root: 3, Public: []frontend.Variable{9}[:n]}
+			test.NewAssert(t).CheckCircuit(circuit,
+				test.WithCurves(ecc.BLS12_381),
+				test.WithBackends(backend.PLONK),
+				test.WithValidAssignment(assignment),
+			)
+		})
+	}
+}
+
 type commitCircuit struct {
 	A, B, Out frontend.Variable `gnark:",public"`
 }

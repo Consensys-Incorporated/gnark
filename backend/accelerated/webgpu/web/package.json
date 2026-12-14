@@ -58,6 +58,6 @@
     "eslint": "^9.0.0",
     "playwright": "^1.63.0",
     "typescript": "^5.8.0",
-    "typescript-eslint": "^8.0.0"
+    "typescript-eslint": "^8.74.0"
   }
 }

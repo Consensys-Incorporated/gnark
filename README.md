@@ -24,7 +24,7 @@ High-performance zk-SNARKs in Go.
 - [`gnark` Playground]
 - [`gnark` Issues]
 - [`gnark` Benchmarks](https://docs.gnark.consensys.net/overview#gnark-is-fast) 🏁
-- [`gnark-announce`] - release and security announcements
+- [`gnark` Releases] and [`gnark` Security Advisories] - release and security announcements
 
 ## Quick Start
 
@@ -194,5 +194,6 @@ Licensed under Apache 2.0 (see [LICENSE](LICENSE)).
 [`gnark` Issues]: https://github.com/Consensys/gnark/issues
 [`gnark` Playground]: https://play.gnark.io
 [`gnark` User Documentation]: https://docs.gnark.consensys.net/
-[`gnark-announce`]: https://groups.google.com/g/gnark-announce
+[`gnark` Releases]: https://github.com/Consensys-Incorporated/gnark/releases
+[`gnark` Security Advisories]: https://github.com/Consensys-Incorporated/gnark/security/advisories
 [`gnark-crypto`]: https://github.com/Consensys/gnark-crypto
