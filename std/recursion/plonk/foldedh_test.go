@@ -63,13 +63,14 @@ func TestFoldedHIsOnCurve(t *testing.T) {
 		test.WithReplacementHint(solver.GetHintID(rec.inner), rec.hint))
 	assert.Error(err, "the mutated proof must be rejected")
 
+	freeSlopes := slope.freeCount()
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	assert.True(len(rec.points) > 0, "no scalar multiplication hint was called")
 	for _, p := range rec.points {
 		if !p.IsInfinity() && !p.IsOnCurve() {
 			t.Errorf("off-curve point (%s, %s) reached a scalar multiplication (%d free slopes set to %s)",
-				p.X.String(), p.Y.String(), slope.free, slope.u)
+				p.X.String(), p.Y.String(), freeSlopes, slope.u)
 		}
 	}
 }
@@ -91,6 +92,12 @@ type freeSlope struct {
 	mu   sync.Mutex
 	u    *big.Int
 	free int
+}
+
+func (s *freeSlope) freeCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.free
 }
 
 func (s *freeSlope) hint(_ *big.Int, in, out []*big.Int) error {

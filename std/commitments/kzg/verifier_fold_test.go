@@ -382,7 +382,7 @@ func assertWrongOpeningRejected(t *testing.T, a *twoPointsCircuit, script []*big
 	err := test.IsSolved(&twoPointsCircuit{}, a, ecc.BN254.ScalarField(),
 		test.WithReplacementHint(slopeHintID(t), h.hint))
 	if err == nil {
-		t.Errorf("wrong opening accepted with the scripted slope hint (%d free slopes used)", h.free)
+		t.Errorf("wrong opening accepted with the scripted slope hint (%d free slopes used)", h.freeCount())
 	}
 }
 
@@ -392,15 +392,7 @@ func assertWrongOpeningRejected(t *testing.T, a *twoPointsCircuit, script []*big
 // passes it to recordChallengeHint.
 type foldingChallengeCircuit struct{ twoPointsCircuit }
 
-var (
-	recordedMu        sync.Mutex
-	recordedChallenge *big.Int
-)
-
-func recordChallengeHint(_ *big.Int, in, out []*big.Int) error {
-	recordedMu.Lock()
-	recordedChallenge = new(big.Int).Set(in[0])
-	recordedMu.Unlock()
+func recordChallengeHint(_ *big.Int, _, out []*big.Int) error {
 	out[0].SetUint64(0)
 	return nil
 }
@@ -427,13 +419,18 @@ func (c *foldingChallengeCircuit) Define(api frontend.API) error {
 
 func foldingChallenge(t *testing.T, a *twoPointsCircuit) fr_bn254.Element {
 	t.Helper()
-	if err := test.IsSolved(&foldingChallengeCircuit{}, &foldingChallengeCircuit{*a}, ecc.BN254.ScalarField()); err != nil {
+	var recorded *big.Int
+	capture := func(_ *big.Int, in, out []*big.Int) error {
+		recorded = new(big.Int).Set(in[0])
+		out[0].SetUint64(0)
+		return nil
+	}
+	if err := test.IsSolved(&foldingChallengeCircuit{}, &foldingChallengeCircuit{*a}, ecc.BN254.ScalarField(),
+		test.WithReplacementHint(solver.GetHintID(recordChallengeHint), capture)); err != nil {
 		t.Fatal(err)
 	}
-	recordedMu.Lock()
-	defer recordedMu.Unlock()
 	var l fr_bn254.Element
-	l.SetBigInt(recordedChallenge)
+	l.SetBigInt(recorded)
 	return l
 }
 
@@ -456,6 +453,12 @@ type scriptedSlope struct {
 	mu     sync.Mutex
 	script []*big.Int
 	free   int
+}
+
+func (s *scriptedSlope) freeCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.free
 }
 
 func (s *scriptedSlope) hint(_ *big.Int, in, out []*big.Int) error {
