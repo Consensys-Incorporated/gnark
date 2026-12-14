@@ -124,6 +124,106 @@ func TestBatchVerifyMultiPointsZeroAndConstant(t *testing.T) {
 	}
 }
 
+// singlePointFoldCircuit runs FoldProofsMultiPoint directly on a single opening
+// followed by the pairing check.
+type singlePointFoldCircuit struct {
+	Vk     VerifyingKey[sw_bn254.G1Affine, sw_bn254.G2Affine]
+	Digest Commitment[sw_bn254.G1Affine]
+	Proof  OpeningProof[emulated.BN254Fr, sw_bn254.G1Affine]
+	Point  emulated.Element[emulated.BN254Fr]
+}
+
+func (c *singlePointFoldCircuit) Define(api frontend.API) error {
+	v, err := NewVerifier[emulated.BN254Fr, sw_bn254.G1Affine, sw_bn254.G2Affine, sw_bn254.GTEl](api)
+	if err != nil {
+		return err
+	}
+	v.pairing.AssertIsOnG1(&c.Digest.G1El)
+	v.pairing.AssertIsOnG1(&c.Proof.Quotient)
+	foldedDigest, foldedQuotients, err := v.FoldProofsMultiPoint(
+		[]Commitment[sw_bn254.G1Affine]{c.Digest},
+		[]OpeningProof[emulated.BN254Fr, sw_bn254.G1Affine]{c.Proof},
+		[]emulated.Element[emulated.BN254Fr]{c.Point},
+		c.Vk,
+	)
+	if err != nil {
+		return err
+	}
+	return v.pairing.PairingCheck(
+		[]*sw_bn254.G1Affine{foldedDigest, foldedQuotients},
+		[]*sw_bn254.G2Affine{&c.Vk.G2[0], &c.Vk.G2[1]},
+	)
+}
+
+// TestFoldProofsMultiPointSingle checks that FoldProofsMultiPoint handles a
+// single opening (previously panicked indexing randomNumbers[1]) for random,
+// zero, constant, and invalid openings.
+func TestFoldProofsMultiPointSingle(t *testing.T) {
+	alpha, err := rand.Int(rand.Reader, ecc.BN254.ScalarField())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srs, err := kzg_bn254.NewSRS(kzgSize, alpha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c fr_bn254.Element
+	c.SetRandom()
+	random := make([]fr_bn254.Element, polynomialSize)
+	for i := range random {
+		random[i].SetRandom()
+	}
+	for _, tc := range []struct {
+		name     string
+		poly     []fr_bn254.Element
+		tamper   bool
+		wantFail bool
+	}{
+		{"random", random, false, false},
+		{"zero", []fr_bn254.Element{{}}, false, false},
+		{"constant", []fr_bn254.Element{c}, false, false},
+		{"wrong_eval", random, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var point fr_bn254.Element
+			point.SetRandom()
+			digest, err := kzg_bn254.Commit(tc.poly, srs.Pk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proof, err := kzg_bn254.Open(tc.poly, point, srs.Pk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.tamper {
+				var one fr_bn254.Element
+				one.SetOne()
+				proof.ClaimedValue.Add(&proof.ClaimedValue, &one)
+			}
+			var a singlePointFoldCircuit
+			if a.Vk, err = ValueOfVerifyingKey[sw_bn254.G1Affine, sw_bn254.G2Affine](srs.Vk); err != nil {
+				t.Fatal(err)
+			}
+			if a.Digest, err = ValueOfCommitment[sw_bn254.G1Affine](digest); err != nil {
+				t.Fatal(err)
+			}
+			if a.Proof, err = ValueOfOpeningProof[emulated.BN254Fr, sw_bn254.G1Affine](proof); err != nil {
+				t.Fatal(err)
+			}
+			if a.Point, err = ValueOfScalar[emulated.BN254Fr](point); err != nil {
+				t.Fatal(err)
+			}
+			err = test.IsSolved(&singlePointFoldCircuit{}, &a, ecc.BN254.ScalarField())
+			if tc.wantFail && err == nil {
+				t.Fatal("invalid single opening was accepted")
+			}
+			if !tc.wantFail && err != nil {
+				t.Fatalf("valid single opening was rejected: %v", err)
+			}
+		})
+	}
+}
+
 // TestFoldProofZeroDigest is the completeness regression for FoldProof: a
 // batch opening in which the first commitment is (0,0) (zero polynomial) must
 // fold to the same digest as the native FoldProof.

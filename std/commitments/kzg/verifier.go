@@ -450,6 +450,21 @@ func (v *Verifier[FR, G1El, G2El, GTEl]) FoldProofsMultiPoint(digests []Commitme
 	if len(digests) == 0 {
 		return nil, nil, fmt.Errorf("number of digests should be nonzero")
 	}
+	if len(digests) == 1 {
+		// Single opening: λ₀ = 1, so foldedDigest = C₀ - [f₀(a₀)]G₁ + [a₀]Q₀
+		// and foldedQuotients = -Q₀.
+		negEval := v.scalarApi.Neg(&proofs[0].ClaimedValue)
+		foldedDigest, err := v.curve.MultiScalarMul(
+			[]*G1El{&vk.G1, &proofs[0].Quotient},
+			[]*emulated.Element[FR]{negEval, &points[0]},
+		)
+		if err != nil {
+			return nil, nil, fmt.Errorf("fold single point: %w", err)
+		}
+		foldedDigest = v.curve.AddUnified(&digests[0].G1El, foldedDigest)
+		foldedQuotient := v.curve.Neg(&proofs[0].Quotient)
+		return foldedDigest, foldedQuotient, nil
+	}
 
 	// sample random numbers λᵢ for sampling
 	randomNumbers := make([]*emulated.Element[FR], len(digests))
