@@ -656,9 +656,12 @@ func testSmallNoWrap[T FieldParams](t *testing.T, native *big.Int) {
 			x = randEmulated[T]()
 		}
 		witness := &smallNoWrapCircuit[T]{X: ValueOf[T](x)}
-		// elements within the maximal overflow are accepted
+		// elements within the maximal overflow are accepted (test engine and R1CS compiler)
 		if err := test.IsSolved(&smallNoWrapCircuit[T]{checkZero: checkZero}, witness, native); err != nil {
 			t.Errorf("checkZero=%t, max overflow: %v", checkZero, err)
+		}
+		if _, err := frontend.Compile(native, r1cs.NewBuilder, &smallNoWrapCircuit[T]{checkZero: checkZero}); err != nil {
+			t.Errorf("checkZero=%t, max overflow (r1cs): %v", checkZero, err)
 		}
 		// elements whose check could wrap around the native modulus are refused
 		err := test.IsSolved(&smallNoWrapCircuit[T]{checkZero: checkZero, overflow: uint(native.BitLen())}, witness, native)
@@ -666,6 +669,18 @@ func testSmallNoWrap[T FieldParams](t *testing.T, native *big.Int) {
 			t.Errorf("checkZero=%t, large overflow: expected soundness limit error, got %v", checkZero, err)
 		}
 	}
+}
+
+// mersenne89 is a single-limb 89-bit prime field (2^89 - 1) that qualifies for
+// small-field mode over BN254 (2*89 + 32 < 252). Reducing an element at
+// maxOverflow=96 requires a tight quotient bound for b = One().
+type mersenne89 struct{}
+
+func (mersenne89) NbLimbs() uint     { return 1 }
+func (mersenne89) BitsPerLimb() uint { return 89 }
+func (mersenne89) IsPrime() bool     { return true }
+func (mersenne89) Modulus() *big.Int {
+	return new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 89), big.NewInt(1))
 }
 
 // TestSmallFieldNoWrapGuard checks that the small field multiplication and
@@ -676,4 +691,5 @@ func TestSmallFieldNoWrapGuard(t *testing.T) {
 	t.Run("Goldilocks/BLS12-377", func(t *testing.T) { testSmallNoWrap[emparams.Goldilocks](t, ecc.BLS12_377.ScalarField()) })
 	t.Run("BabyBear/BN254", func(t *testing.T) { testSmallNoWrap[emparams.BabyBear](t, ecc.BN254.ScalarField()) })
 	t.Run("KoalaBear/BLS12-377", func(t *testing.T) { testSmallNoWrap[emparams.KoalaBear](t, ecc.BLS12_377.ScalarField()) })
+	t.Run("Mersenne89/BN254", func(t *testing.T) { testSmallNoWrap[mersenne89](t, ecc.BN254.ScalarField()) })
 }
