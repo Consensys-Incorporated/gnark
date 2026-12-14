@@ -2,11 +2,14 @@ package poseidon2_test
 
 import (
 	"errors"
+	"math/big"
 	"slices"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
 	poseidonbls12377 "github.com/consensys/gnark-crypto/ecc/bls12-377/fr/poseidon2"
+	"github.com/consensys/gnark-crypto/field/koalabear"
+	"github.com/consensys/gnark-crypto/field/mamabear"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/scs"
 	"github.com/consensys/gnark/std/hash/poseidon2"
@@ -138,6 +141,36 @@ func (c *merkleTreeCircuit) Define(api frontend.API) error {
 
 	api.AssertIsDifferent(layer[0], 0)
 	return nil
+}
+
+type poseidon2NewCircuit struct {
+	X frontend.Variable
+}
+
+func (c *poseidon2NewCircuit) Define(api frontend.API) error {
+	hsh, err := poseidon2.New(api)
+	if err != nil {
+		return err
+	}
+	hsh.Write(c.X)
+	_ = hsh.Sum()
+	return nil
+}
+
+func TestPoseidon2NewRejectsWidePermutation(t *testing.T) {
+	fields := []struct {
+		name string
+		mod  *big.Int
+	}{
+		{"koalabear", koalabear.Modulus()},
+		{"mamabear", mamabear.Modulus()},
+	}
+	for _, f := range fields {
+		t.Run(f.name, func(t *testing.T) {
+			err := test.IsSolved(&poseidon2NewCircuit{}, &poseidon2NewCircuit{X: 1}, f.mod)
+			require.Error(t, err)
+		})
+	}
 }
 
 func BenchmarkGkrPoseidon2(b *testing.B) {
