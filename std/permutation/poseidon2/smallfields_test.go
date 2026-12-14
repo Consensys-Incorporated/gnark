@@ -14,12 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type mamabearPermutationCircuit struct {
+type permutationCircuit struct {
 	In  []frontend.Variable
 	Out []frontend.Variable
 }
 
-func (c *mamabearPermutationCircuit) Define(api frontend.API) error {
+func (c *permutationCircuit) Define(api frontend.API) error {
 	p, err := NewPoseidon2(api)
 	if err != nil {
 		return err
@@ -61,8 +61,8 @@ func TestMamabearMatchesNative(t *testing.T) {
 	}
 
 	err := test.IsSolved(
-		&mamabearPermutationCircuit{In: make([]frontend.Variable, width), Out: make([]frontend.Variable, width)},
-		&mamabearPermutationCircuit{In: in, Out: out},
+		&permutationCircuit{In: make([]frontend.Variable, width), Out: make([]frontend.Variable, width)},
+		&permutationCircuit{In: in, Out: out},
 		mamabear.Modulus())
 	assert.NoError(err)
 }
@@ -92,8 +92,8 @@ func TestKoalabearMatchesNative(t *testing.T) {
 	}
 
 	err := test.IsSolved(
-		&mamabearPermutationCircuit{In: make([]frontend.Variable, width), Out: make([]frontend.Variable, width)},
-		&mamabearPermutationCircuit{In: in, Out: out},
+		&permutationCircuit{In: make([]frontend.Variable, width), Out: make([]frontend.Variable, width)},
+		&permutationCircuit{In: in, Out: out},
 		koalabear.Modulus())
 	assert.NoError(err)
 }
