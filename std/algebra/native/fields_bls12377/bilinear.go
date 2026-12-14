@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"sync"
 
+	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 	"github.com/consensys/gnark/frontend"
 )
 
@@ -31,18 +32,22 @@ import (
 // api.Compiler().Field() at compile time; no in-circuit api.Div calls are used.
 
 type rationalInterpTable struct {
-	n          int
-	numEval    int
-	exactRats  [][]*big.Rat // [n][2n-1] exact folded Lagrange weights over Q
-	denomCheck *big.Int     // factorial (2n-3)! whose prime factors cover all denominators
-	cache      sync.Map     // map[string][][]*big.Int (keyed by field modulus string; nil entry == 0)
+	n         int
+	numEval   int
+	exactRats [][]*big.Rat // [n][2n-1] exact folded Lagrange weights over Q
+
+	once    sync.Once
+	weights [][]*big.Int // pre-inverted weights modulo BW6-761 Fr (nil entry == 0)
 }
 
 var (
+	bw6761Fr         = fr.Modulus()
 	e6BilinearTable  = newRationalInterpTable(6)
 	e12BilinearTable = newRationalInterpTable(12)
 	bigOne           = big.NewInt(1)
 	bigSix           = big.NewInt(6)
+	inv6Once         sync.Once
+	inv6BW6761       *big.Int
 )
 
 // newRationalInterpTable builds the exact n x (2n-1) rational reconstruction
@@ -130,38 +135,29 @@ func newRationalInterpTable(n int) *rationalInterpTable {
 		}
 	}
 
-	// Denominators of L_l divide (m-1)! = (2n-3)!.
-	denomCheck := big.NewInt(1)
-	for f := int64(2); f <= int64(m-1); f++ {
-		denomCheck.Mul(denomCheck, big.NewInt(f))
-	}
-
 	return &rationalInterpTable{
-		n:          n,
-		numEval:    numEval,
-		exactRats:  folded,
-		denomCheck: denomCheck,
+		n:         n,
+		numEval:   numEval,
+		exactRats: folded,
 	}
 }
 
 // weightsForField returns the n x (2n-1) modular reconstruction weights in F_field,
-// or nil if field is not coprime to all Lagrange denominators (e.g. tiny characteristic).
-func (t *rationalInterpTable) weightsForField(field *big.Int) ([][]*big.Int, bool) {
+// panicking if field is nil or not coprime to the Lagrange denominators.
+func (t *rationalInterpTable) weightsForField(field *big.Int) [][]*big.Int {
 	if field == nil {
-		return nil, false
+		panic("fields_bls12377: nil compiler field")
 	}
-	key := field.String()
-	if cached, ok := t.cache.Load(key); ok {
-		w := cached.([][]*big.Int)
-		return w, w != nil
+	if field.Cmp(bw6761Fr) == 0 {
+		t.once.Do(func() {
+			t.weights = t.computeWeights(bw6761Fr)
+		})
+		return t.weights
 	}
+	return t.computeWeights(field)
+}
 
-	if new(big.Int).ModInverse(t.denomCheck, field) == nil {
-		var nilWeights [][]*big.Int
-		t.cache.Store(key, nilWeights)
-		return nil, false
-	}
-
+func (t *rationalInterpTable) computeWeights(field *big.Int) [][]*big.Int {
 	weights := make([][]*big.Int, t.n)
 	tmpNum := new(big.Int)
 	tmpInv := new(big.Int)
@@ -177,9 +173,7 @@ func (t *rationalInterpTable) weightsForField(field *big.Int) ([][]*big.Int, boo
 				continue
 			}
 			if tmpInv.ModInverse(r.Denom(), field) == nil {
-				var nilWeights [][]*big.Int
-				t.cache.Store(key, nilWeights)
-				return nil, false
+				panic(fmt.Sprintf("fields_bls12377: Lagrange denominator %s not invertible mod %s", r.Denom(), field))
 			}
 			w := new(big.Int).Mul(tmpNum, tmpInv)
 			w.Mod(w, field)
@@ -188,9 +182,24 @@ func (t *rationalInterpTable) weightsForField(field *big.Int) ([][]*big.Int, boo
 			}
 		}
 	}
+	return weights
+}
 
-	t.cache.Store(key, weights)
-	return weights, true
+func invSixForField(field *big.Int) *big.Int {
+	if field == nil {
+		panic("fields_bls12377: nil compiler field")
+	}
+	if field.Cmp(bw6761Fr) == 0 {
+		inv6Once.Do(func() {
+			inv6BW6761 = new(big.Int).ModInverse(bigSix, bw6761Fr)
+		})
+		return inv6BW6761
+	}
+	inv6 := new(big.Int).ModInverse(bigSix, field)
+	if inv6 == nil {
+		panic(fmt.Sprintf("fields_bls12377: 6 not invertible mod %s", field))
+	}
+	return inv6
 }
 
 func assignMonomialE6(e *E6, d [6]frontend.Variable) {
@@ -407,12 +416,9 @@ func linearReconstruct(api frontend.API, weights [][]*big.Int, prods []frontend.
 				terms = append(terms, api.Mul(m, w))
 			}
 		}
-		switch len(terms) {
-		case 0:
-			out[k] = 0
-		case 1:
+		if len(terms) == 1 {
 			out[k] = terms[0]
-		default:
+		} else {
 			out[k] = api.Add(terms[0], terms[1], terms[2:]...)
 		}
 	}
@@ -420,10 +426,7 @@ func linearReconstruct(api frontend.API, weights [][]*big.Int, prods []frontend.
 
 // mulRank11 multiplies two E6 elements in exactly 11 R1CS constraints.
 func (e *E6) mulRank11(api frontend.API, e1, e2 E6) *E6 {
-	weights, ok := e6BilinearTable.weightsForField(api.Compiler().Field())
-	if !ok {
-		return e.mulKaratsubaOverKaratsuba(api, e1, e2)
-	}
+	weights := e6BilinearTable.weightsForField(api.Compiler().Field())
 
 	aMono := towerToMonomial6(e6Coeffs(&e1))
 	bMono := towerToMonomial6(e6Coeffs(&e2))
@@ -445,10 +448,7 @@ func (e *E6) mulRank11(api frontend.API, e1, e2 E6) *E6 {
 
 // mulBy01Rank10 multiplies e by sparse (c0, c1, 0) in E6 in exactly 10 R1CS constraints.
 func (e *E6) mulBy01Rank10(api frontend.API, c0, c1 E2) *E6 {
-	weights, ok := e6BilinearTable.weightsForField(api.Compiler().Field())
-	if !ok {
-		return e.mulBy01Karatsuba(api, c0, c1)
-	}
+	weights := e6BilinearTable.weightsForField(api.Compiler().Field())
 
 	aMono := towerToMonomial6(e6Coeffs(e))
 	u := evalPoly6(api, aMono)
@@ -469,14 +469,7 @@ func (e *E6) mulBy01Rank10(api frontend.API, c0, c1 E2) *E6 {
 // squareToom3 squares an E6 element in 10 R1CS constraints using 5 E2 squarings
 // (Toom-Cook-3x over E2 at {0, 1, -1, 2, ∞}) and constant modular inverse of 6.
 func (e *E6) squareToom3(api frontend.API, x E6) *E6 {
-	field := api.Compiler().Field()
-	if field == nil {
-		return e.squareKaratsuba(api, x)
-	}
-	inv6 := new(big.Int).ModInverse(bigSix, field)
-	if inv6 == nil {
-		return e.squareKaratsuba(api, x)
-	}
+	inv6 := invSixForField(api.Compiler().Field())
 
 	var v0, v1, v2, v3, v4, t1, t2 E2
 	v0.Square(api, x.B0)
@@ -532,10 +525,7 @@ func (e *E6) squareToom3(api frontend.API, x E6) *E6 {
 
 // mulRank23 multiplies two E12 elements in exactly 23 R1CS constraints.
 func (e *E12) mulRank23(api frontend.API, e1, e2 E12) *E12 {
-	weights, ok := e12BilinearTable.weightsForField(api.Compiler().Field())
-	if !ok {
-		return e.mulKaratsuba(api, e1, e2)
-	}
+	weights := e12BilinearTable.weightsForField(api.Compiler().Field())
 
 	aMono := towerToMonomial12(e12Coeffs(&e1))
 	bMono := towerToMonomial12(e12Coeffs(&e2))
@@ -558,10 +548,7 @@ func (e *E12) mulRank23(api frontend.API, e1, e2 E12) *E12 {
 // mulBy01234Rank22 multiplies e by sparse (x[0], x[1], x[2], x[3], x[4], 0)
 // in E12 in exactly 22 R1CS constraints.
 func (e *E12) mulBy01234Rank22(api frontend.API, x [5]E2) *E12 {
-	weights, ok := e12BilinearTable.weightsForField(api.Compiler().Field())
-	if !ok {
-		return e.mulBy01234Karatsuba(api, x)
-	}
+	weights := e12BilinearTable.weightsForField(api.Compiler().Field())
 
 	aMono := towerToMonomial12(e12Coeffs(e))
 	u := evalPoly12(api, aMono)

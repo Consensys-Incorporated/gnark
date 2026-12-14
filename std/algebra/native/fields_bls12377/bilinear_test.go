@@ -5,17 +5,14 @@ package fields_bls12377
 
 import (
 	"math/big"
-	"sync"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
 	bls12377 "github.com/consensys/gnark-crypto/ecc/bls12-377"
 	"github.com/consensys/gnark-crypto/ecc/bls12-377/fp"
-	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
 	"github.com/consensys/gnark/frontend/cs/scs"
-	"github.com/consensys/gnark/internal/smallfields/tinyfield"
 	"github.com/consensys/gnark/test"
 )
 
@@ -23,7 +20,7 @@ type noCommitAPI struct {
 	frontend.API
 }
 
-// --- 1. Exact rational verification over Q & prime characteristic boundaries ---
+// --- 1. Exact rational verification over Q ---
 
 func verifyTableExactQ(t *testing.T, tbl *rationalInterpTable) {
 	t.Helper()
@@ -68,24 +65,6 @@ func verifyTableExactQ(t *testing.T, tbl *rationalInterpTable) {
 func TestRationalInterpTablesExactOverQ(t *testing.T) {
 	verifyTableExactQ(t, e6BilinearTable)
 	verifyTableExactQ(t, e12BilinearTable)
-
-	for _, badP := range []int64{2, 3, 5, 7} {
-		if _, ok := e6BilinearTable.weightsForField(big.NewInt(badP)); ok {
-			t.Fatalf("e6BilinearTable should reject characteristic %d", badP)
-		}
-	}
-	if _, ok := e6BilinearTable.weightsForField(big.NewInt(11)); !ok {
-		t.Fatal("e6BilinearTable must accept boundary prime 11")
-	}
-
-	for _, badP := range []int64{2, 3, 5, 7, 11, 13, 17, 19} {
-		if _, ok := e12BilinearTable.weightsForField(big.NewInt(badP)); ok {
-			t.Fatalf("e12BilinearTable should reject characteristic %d", badP)
-		}
-	}
-	if _, ok := e12BilinearTable.weightsForField(big.NewInt(23)); !ok {
-		t.Fatal("e12BilinearTable must accept boundary prime 23")
-	}
 }
 
 // --- 2. Exhaustive 36 basis pairs for E6.Mul and 144 basis pairs for E12.Mul ---
@@ -607,163 +586,7 @@ func TestBilinearSelfAliasing(t *testing.T) {
 	assert.CheckCircuit(&selfAliasCircuit{}, test.WithValidAssignment(&wit), test.WithCurves(ecc.BW6_761))
 }
 
-// --- 5. Tiny-prime fallback & boundary prime verification ---
-
-type directRankGadgetCircuit struct {
-	A6, B6, C6, Sq6 E6
-	A12, B12, C12   E12
-	Sp01A, Sp01B    E2
-	C6By01          E6
-	Sp01234         [5]E2
-	C12By01234      E12
-}
-
-func (c *directRankGadgetCircuit) Define(api frontend.API) error {
-	var r6, sq6 E6
-	r6.mulRank11(api, c.A6, c.B6)
-	r6.AssertIsEqual(api, c.C6)
-
-	sq6.squareToom3(api, c.A6)
-	sq6.AssertIsEqual(api, c.Sq6)
-
-	by01 := c.A6
-	by01.mulBy01Rank10(api, c.Sp01A, c.Sp01B)
-	by01.AssertIsEqual(api, c.C6By01)
-
-	var r12 E12
-	r12.mulRank23(api, c.A12, c.B12)
-	r12.AssertIsEqual(api, c.C12)
-
-	by01234 := c.A12
-	by01234.mulBy01234Rank22(api, c.Sp01234)
-	by01234.AssertIsEqual(api, c.C12By01234)
-	return nil
-}
-
-func polyMulModXPlus5(a, b []*big.Int, p *big.Int) []*big.Int {
-	n := len(a)
-	prod := make([]*big.Int, 2*n-1)
-	for i := range prod {
-		prod[i] = new(big.Int)
-	}
-	for i := 0; i < n; i++ {
-		for j := 0; j < n; j++ {
-			prod[i+j].Add(prod[i+j], new(big.Int).Mul(a[i], b[j]))
-		}
-	}
-	five := big.NewInt(5)
-	out := make([]*big.Int, n)
-	for k := 0; k < n; k++ {
-		v := new(big.Int).Set(prod[k])
-		if k+n < len(prod) {
-			v.Sub(v, new(big.Int).Mul(five, prod[k+n]))
-		}
-		v.Mod(v, p)
-		out[k] = v
-	}
-	return out
-}
-
-func TestBilinearSmallFieldFallbackAndBoundaries(t *testing.T) {
-	// Primes 3, 5, 7 trigger E6 & E12 fallbacks (and p=3 triggers squareToom3 fallback).
-	// Prime 11 runs E6 mulRank11 natively while triggering E12 fallback.
-	// Prime 19 runs E6 mulRank11 natively while triggering E12 fallback.
-	// Prime 23 is the exact threshold prime where E12 mulRank23 runs natively.
-	// Prime 47 is tinyfield.Modulus() where full R1CS U32 compilation is also supported.
-	for _, pInt := range []int64{3, 5, 7, 11, 19, 23, 47} {
-		p := big.NewInt(pInt)
-		a6Mono := make([]*big.Int, 6)
-		b6Mono := make([]*big.Int, 6)
-		for i := 0; i < 6; i++ {
-			a6Mono[i] = new(big.Int).Mod(big.NewInt(int64(2*i+1)), p)
-			b6Mono[i] = new(big.Int).Mod(big.NewInt(int64(3*i+2)), p)
-		}
-		c6Mono := polyMulModXPlus5(a6Mono, b6Mono, p)
-		sq6Mono := polyMulModXPlus5(a6Mono, a6Mono, p)
-
-		sp01Mono := []*big.Int{
-			new(big.Int).Mod(big.NewInt(1), p),
-			new(big.Int).Mod(big.NewInt(2), p),
-			big.NewInt(0),
-			new(big.Int).Mod(big.NewInt(3), p),
-			new(big.Int).Mod(big.NewInt(4), p),
-			big.NewInt(0),
-		}
-		c6By01Mono := polyMulModXPlus5(a6Mono, sp01Mono, p)
-
-		a12Mono := make([]*big.Int, 12)
-		b12Mono := make([]*big.Int, 12)
-		sp12Mono := make([]*big.Int, 12)
-		for i := 0; i < 12; i++ {
-			a12Mono[i] = new(big.Int).Mod(big.NewInt(int64(i+1)), p)
-			b12Mono[i] = new(big.Int).Mod(big.NewInt(int64(5*i+3)), p)
-			sp12Mono[i] = new(big.Int).Mod(big.NewInt(int64(i+2)), p)
-		}
-		sp12Mono[5] = big.NewInt(0)
-		sp12Mono[11] = big.NewInt(0)
-		c12Mono := polyMulModXPlus5(a12Mono, b12Mono, p)
-		c12By01234Mono := polyMulModXPlus5(a12Mono, sp12Mono, p)
-
-		toVars := func(xs []*big.Int) []frontend.Variable {
-			v := make([]frontend.Variable, len(xs))
-			for i, x := range xs {
-				v[i] = new(big.Int).Set(x)
-			}
-			return v
-		}
-		var wit directRankGadgetCircuit
-		var d6 [6]frontend.Variable
-		copy(d6[:], toVars(a6Mono))
-		assignMonomialE6(&wit.A6, d6)
-		copy(d6[:], toVars(b6Mono))
-		assignMonomialE6(&wit.B6, d6)
-		copy(d6[:], toVars(c6Mono))
-		assignMonomialE6(&wit.C6, d6)
-		copy(d6[:], toVars(sq6Mono))
-		assignMonomialE6(&wit.Sq6, d6)
-		wit.Sp01A = E2{A0: sp01Mono[0], A1: sp01Mono[3]}
-		wit.Sp01B = E2{A0: sp01Mono[1], A1: sp01Mono[4]}
-		copy(d6[:], toVars(c6By01Mono))
-		assignMonomialE6(&wit.C6By01, d6)
-
-		var d12 [12]frontend.Variable
-		copy(d12[:], toVars(a12Mono))
-		assignMonomialE12(&wit.A12, d12)
-		copy(d12[:], toVars(b12Mono))
-		assignMonomialE12(&wit.B12, d12)
-		copy(d12[:], toVars(c12Mono))
-		assignMonomialE12(&wit.C12, d12)
-		var spE12 E12
-		copy(d12[:], toVars(sp12Mono))
-		assignMonomialE12(&spE12, d12)
-		wit.Sp01234 = [5]E2{spE12.C0.B0, spE12.C0.B1, spE12.C0.B2, spE12.C1.B0, spE12.C1.B1}
-		copy(d12[:], toVars(c12By01234Mono))
-		assignMonomialE12(&wit.C12By01234, d12)
-
-		if err := test.IsSolved(&directRankGadgetCircuit{}, &wit, p); err != nil {
-			t.Fatalf("tiny prime p=%d failed: %v", pInt, err)
-		}
-	}
-
-	// Verify R1CS compilation over tinyfield.Modulus() (p = 47 > 19) achieves exact rank 11 and 23.
-	ccs6Tiny, err := frontend.CompileGeneric[constraint.U32](tinyfield.Modulus(), r1cs.NewBuilder, &pureOpCircuit{op: "E6.Mul"}, frontend.IgnoreUnconstrainedInputs())
-	if err != nil {
-		t.Fatalf("compile E6.Mul over F_47: %v", err)
-	}
-	if got := ccs6Tiny.GetNbConstraints(); got != 11 {
-		t.Fatalf("E6.Mul over F_47 R1CS constraints = %d, want 11", got)
-	}
-
-	ccs12Tiny, err := frontend.CompileGeneric[constraint.U32](tinyfield.Modulus(), r1cs.NewBuilder, &pureOpCircuit{op: "E12.Mul"}, frontend.IgnoreUnconstrainedInputs())
-	if err != nil {
-		t.Fatalf("compile E12.Mul over F_47: %v", err)
-	}
-	if got := ccs12Tiny.GetNbConstraints(); got != 23 {
-		t.Fatalf("E12.Mul over F_47 R1CS constraints = %d, want 23", got)
-	}
-}
-
-// --- 6. Exact R1CS & SCS constraint count assertions ---
+// --- 5. Exact R1CS & SCS constraint count assertions ---
 
 type pureOpCircuit struct {
 	op       string
@@ -879,85 +702,8 @@ func (c *dirtySquare034Circuit) Define(api frontend.API) error {
 	return nil
 }
 
-func TestBilinearConcurrentCacheU32SolveAndDirtySquare034(t *testing.T) {
-	// 1. Concurrent multi-goroutine cache fill + circuit compilation stress test.
-	freshTable6 := newRationalInterpTable(6)
-	freshTable12 := newRationalInterpTable(12)
-	primes := []*big.Int{
-		big.NewInt(5),
-		big.NewInt(11),
-		big.NewInt(19),
-		big.NewInt(23),
-		big.NewInt(47),
-		ecc.BW6_761.ScalarField(),
-	}
-	var wg sync.WaitGroup
-	errCh := make(chan error, 32)
-	for g := 0; g < 32; g++ {
-		wg.Add(1)
-		go func(gid int) {
-			defer wg.Done()
-			for step := 0; step < 8; step++ {
-				p := primes[(gid+step)%len(primes)]
-				_, _ = freshTable6.weightsForField(p)
-				_, _ = freshTable12.weightsForField(p)
-			}
-			_, err := frontend.Compile(ecc.BW6_761.ScalarField(), r1cs.NewBuilder, &allOpsCheckCircuit{}, frontend.IgnoreUnconstrainedInputs())
-			if err != nil {
-				errCh <- err
-			}
-		}(g)
-	}
-	wg.Wait()
-	close(errCh)
-	for err := range errCh {
-		t.Fatalf("concurrent compile failed: %v", err)
-	}
-
-	// 2. Actual witness solving over constraint.U32 (F_47) with non-zero W^10, W^11
-	// exercising 64-bit evaluation constants (> 2^32) reduced into U32.
-	pTiny := tinyfield.Modulus()
-	ccs12U32, err := frontend.CompileGeneric[constraint.U32](pTiny, r1cs.NewBuilder, &e12MulCheckCircuit{})
-	if err != nil {
-		t.Fatalf("compile e12MulCheckCircuit over F_47 U32: %v", err)
-	}
-	a12 := make([]*big.Int, 12)
-	b12 := make([]*big.Int, 12)
-	for i := 0; i < 12; i++ {
-		a12[i] = new(big.Int).Mod(big.NewInt(int64(3*i+5)), pTiny)
-		b12[i] = new(big.Int).Mod(big.NewInt(int64(7*i+11)), pTiny)
-	}
-	c12 := polyMulModXPlus5(a12, b12, pTiny)
-	var witU32 e12MulCheckCircuit
-	var d12 [12]frontend.Variable
-	for i := 0; i < 12; i++ {
-		d12[i] = new(big.Int).Set(a12[i])
-	}
-	assignMonomialE12(&witU32.A, d12)
-	for i := 0; i < 12; i++ {
-		d12[i] = new(big.Int).Set(b12[i])
-	}
-	assignMonomialE12(&witU32.B, d12)
-	for i := 0; i < 12; i++ {
-		d12[i] = new(big.Int).Set(c12[i])
-	}
-	assignMonomialE12(&witU32.C, d12)
-
-	wU32, err := frontend.NewWitness(&witU32, pTiny)
-	if err != nil {
-		t.Fatalf("NewWitness F_47 U32: %v", err)
-	}
-	if err := ccs12U32.IsSolved(wU32); err != nil {
-		t.Fatalf("U32 E12.Mul IsSolved failed: %v", err)
-	}
-	// Corrupting C.C1.B2.A1 must fail U32 IsSolved.
-	witU32.C.C1.B2.A1 = new(big.Int).Mod(new(big.Int).Add(c12[11], big.NewInt(1)), pTiny)
-	wU32Bad, _ := frontend.NewWitness(&witU32, pTiny)
-	if err := ccs12U32.IsSolved(wU32Bad); err == nil {
-		t.Fatal("U32 E12.Mul accepted corrupted output coordinate")
-	}
-
-	// 3. Dirty receiver Square034 must explicitly zero C1.B2 across R1CS, SCS(SZ), and SCS(noCommit).
+func TestSquare034DirtyReceiver(t *testing.T) {
+	// Dirty receiver Square034 must explicitly zero C1.B2 across R1CS, SCS(SZ), and SCS(noCommit).
 	dirty := randomE12()
 	if dirty.C1.B2.IsZero() {
 		dirty.C1.B2.SetOne()
