@@ -364,7 +364,7 @@ func (pr *Pairing) MuxGt(sel frontend.Variable, inputs ...*GTEl) *GTEl {
 
 // IsOnCurve returns a boolean indicating if the G1 point is in the curve.
 func (pr *Pairing) IsOnCurve(P *G1Affine) frontend.Variable {
-	left, right := pr.g1.computeCurveEquation(P)
+	left, right, _, _ := pr.g1.computeCurveEquation(P)
 	diff := pr.curveF.Sub(left, right)
 	return pr.curveF.IsZero(diff)
 }
@@ -374,7 +374,7 @@ func (pr *Pairing) AssertIsOnG1(P *G1Affine) {
 }
 
 // IsOnG1 returns a boolean indicating if the G1 point is on the curve and in
-// the prime subgroup.
+// the prime subgroup. The point at infinity, encoded (0,0), is in G1.
 func (pr *Pairing) IsOnG1(P *G1Affine) frontend.Variable {
 	// To check that a point P is on G1, we need to check it is of prime order r.
 	// This means that we need to check:
@@ -385,16 +385,34 @@ func (pr *Pairing) IsOnG1(P *G1Affine) frontend.Variable {
 	// The last equation is equivalent of checking that:
 	//   P = -[x^2]ϕ(P)
 
-	// 1 - is P on curve
-	isOnCurve := pr.IsOnCurve(P)
-	// 2- Check P has the right subgroup order
+	// 1 - is P on curve. (0,0) is considered on the curve.
+	left, right, isXZero, isInfinity := pr.g1.computeCurveEquation(P)
+	isOnCurve := pr.curveF.IsZero(pr.curveF.Sub(left, right))
+	// 2 - Check P has the right subgroup order.
+	//
+	// scalarMulBySeedSquare uses incomplete affine formulas. On E(Fp): y² = x³ + 4,
+	// 3 ∥ h₁ and -16 is a cubic non-residue in Fp, so the rational 3-torsion is
+	// E(Fp)[3] = {O, (0, 2), (0, -2)} — every curve point with X = 0. Both (0,0)
+	// and (0, ±2) have X = 0, and every remaining finite on-curve point has an
+	// order with a prime factor dividing r·(h₁/3). Because every denominator
+	// multiple in scalarMulBySeedSquare is coprime to r·(h₁/3) (and ϕ is an
+	// order-preserving automorphism), no finite on-curve point with X ≠ 0 can
+	// ever divide by zero.
+	//
+	// For off-curve points, (0,0), and (0, ±2), the membership bit is already
+	// fixed (0, 1, and 0 respectively), so we run the chain on the G1 generator
+	// (which has X ≠ 0 and returns isInSubgroup = 1). Since useP and isInfinity
+	// are mutually exclusive (isInfinity = 1 implies isXZero = 1 and isOnCurve = 1),
+	// useP + isInfinity is 1 iff P is (0,0) or a finite on-curve point with X ≠ 0.
+	useP := pr.api.And(isOnCurve, pr.api.Sub(1, isXZero))
+	P = pr.curve.Select(useP, P, pr.curve.Generator())
 	// [x²]ϕ(P)
 	phiP := pr.g1.phi(P)
 	_P := pr.g1.scalarMulBySeedSquare(phiP)
 	_P = pr.curve.Neg(_P)
 	// [r]P == 0 <==>  P = -[x²]ϕ(P)
 	isInSubgroup := pr.g1.IsEqual(_P, P)
-	return pr.api.And(isOnCurve, isInSubgroup)
+	return pr.api.And(pr.api.Add(useP, isInfinity), isInSubgroup)
 }
 
 func (pr *Pairing) AssertIsOnTwist(Q *G2Affine) {
@@ -403,7 +421,7 @@ func (pr *Pairing) AssertIsOnTwist(Q *G2Affine) {
 
 // IsOnTwist returns a boolean indicating if the G2 point is in the twist.
 func (pr *Pairing) IsOnTwist(Q *G2Affine) frontend.Variable {
-	left, right := pr.g2.computeTwistEquation(Q)
+	left, right, _ := pr.g2.computeTwistEquation(Q)
 	diff := pr.Ext2.Sub(left, right)
 	return pr.Ext2.IsZero(diff)
 }
@@ -413,11 +431,21 @@ func (pr *Pairing) AssertIsOnG2(Q *G2Affine) {
 }
 
 // IsOnG2 returns a boolean indicating if the G2 point is on the curve and in
-// the prime subgroup.
+// the prime subgroup. The point at infinity, encoded (0,0), is in G2.
 func (pr *Pairing) IsOnG2(Q *G2Affine) frontend.Variable {
-	// 1 - is Q on curve
-	isOnCurve := pr.IsOnTwist(Q)
-	// 2 - is Q in the subgroup
+	// 1 - is Q on curve. (0,0) is considered on the twist.
+	left, right, isInfinity := pr.g2.computeTwistEquation(Q)
+	isOnCurve := pr.Ext2.IsZero(pr.Ext2.Sub(left, right))
+	// 2 - is Q in the subgroup.
+	//
+	// scalarMulBySeed uses incomplete affine formulas whose denominator
+	// multiples are all coprime to #E'(Fp²) = r·h₂ (see
+	// TestScalarMulG2BySeedChainGCD), so no finite on-twist point can trigger a
+	// zero denominator. For (0,0) and off-twist points the membership bit is
+	// already fixed by step 1 (1 and 0 respectively), so we substitute the G2
+	// generator (a finite on-twist point in G2, returning isInSubgroup = 1).
+	useQ := pr.api.And(isOnCurve, pr.api.Sub(1, isInfinity))
+	Q = pr.g2.Select(useQ, Q, &G2Affine{P: *pr.g2.g2Gen})
 	xQ := pr.g2.scalarMulBySeed(Q)
 	psiQ := pr.g2.psi(Q)
 	isInSubgroup := pr.g2.IsEqual(xQ, psiQ)

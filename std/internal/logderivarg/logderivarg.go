@@ -49,6 +49,7 @@ import (
 	"github.com/consensys/gnark/std/internal/fieldextension"
 	"github.com/consensys/gnark/std/internal/mimc"
 	"github.com/consensys/gnark/std/multicommit"
+	"github.com/consensys/gnark/std/permutation/poseidon2"
 )
 
 func init() {
@@ -198,7 +199,10 @@ func Build(api frontend.API, table Table, queries Table) error {
 			return fmt.Errorf("create field extension: %w", err)
 		}
 		multicommit.WithWideCommitment(api, func(api frontend.API, commitment []frontend.Variable) error {
-			rowCoeffs, challenge := randLinearCofficientsExt(extapi, nbRow, fieldextension.Element(commitment))
+			rowCoeffs, challenge, err := randLinearCofficientsExt(api, extapi, nbRow, fieldextension.Element(commitment))
+			if err != nil {
+				return err
+			}
 			leftQuotientsTerms := make([]fieldextension.Element, len(table))
 			tableEntriesExts := make([]fieldextension.Element, nbRow)
 			for i := range table {
@@ -252,18 +256,64 @@ func randLinearCoefficients(api frontend.API, nbRow int, commitment frontend.Var
 	return rowCoeffs, commitment
 }
 
-func randLinearCofficientsExt(extapi fieldextension.Field, nbRow int, commitment fieldextension.Element) (rowCoeffs []fieldextension.Element, challenge fieldextension.Element) {
+// randLinearCofficientsExt returns the coefficients of the row combination
+// and the evaluation challenge for the small-field argument, where both live
+// in the field extension K.
+//
+// The challenge is the commitment c. The row-combination coefficient r is
+// derived from c with the native Poseidon2 permutation, on the state [2, c_0,
+// ..., c_{d-1}, 0, ...], with the first d output limbs as r. This mirrors the
+// MiMC(i+1, c) derivation on large fields. The coefficients are then [1, r,
+// r^2, ...].
+//
+// The coefficient r is derived independently of the challenge, so that the
+// denominators of distinct rows are pairwise non-associate as polynomials in
+// the challenge.
+//
+// With c and r modelled as independent random values, every denominator c -
+// Σ_j r^j*x_j is monic of degree 1 in c, so it is irreducible in K[c, r].
+// Distinct rows give distinct, hence non-associate, denominators. If a query
+// is not a table row, then Σ m_i/D_i - Σ 1/D'_j is a non-zero rational
+// function for any choice of the multiplicities m_i. After clearing the
+// denominators, Schwartz-Zippel bounds the soundness error by
+// N*max(1, nbRow-1)/|K|, where N is the number of table rows plus the number
+// of queries. The degree-8 extension of BabyBear gives |K| ≈ 2^248, the
+// degree-4 extension of KoalaBear gives |K| ≈ 2^124, and the degree-3
+// extension of MamaBear gives |K| ≈ 2^147.
+//
+// It returns an error when the native field has no Poseidon2 parameters, or
+// when the permutation is too narrow to absorb the commitment.
+func randLinearCofficientsExt(api frontend.API, extapi fieldextension.Field, nbRow int, commitment fieldextension.Element) (rowCoeffs []fieldextension.Element, challenge fieldextension.Element, err error) {
 	if nbRow == 1 {
 		// to avoid initializing the hasher.
-		return []fieldextension.Element{extapi.One()}, commitment
+		return []fieldextension.Element{extapi.One()}, commitment, nil
 	}
-	// we don't have a hash function over extensions yet. So we use 1, ch, ch^2, ...
+	perm, err := poseidon2.NewPoseidon2(api)
+	if err != nil {
+		return nil, nil, fmt.Errorf("row coefficients for a multi-column table need a Poseidon2 permutation over the native field: %w", err)
+	}
+	deg := extapi.Degree()
+	width := perm.Width()
+	if len(commitment) != deg || width < deg+1 {
+		return nil, nil, fmt.Errorf("cannot derive the row coefficient: commitment of %d limbs, extension degree %d, permutation width %d", len(commitment), deg, width)
+	}
+	state := make([]frontend.Variable, width)
+	for i := range state {
+		state[i] = 0
+	}
+	state[0] = 2 // domain separation, as MiMC(i+1, commitment) on large fields
+	copy(state[1:], commitment)
+	if err := perm.Permutation(state); err != nil {
+		return nil, nil, fmt.Errorf("poseidon2 permutation: %w", err)
+	}
+	r := fieldextension.Element(state[:deg])
 	rowCoeffs = make([]fieldextension.Element, nbRow)
 	rowCoeffs[0] = extapi.One()
-	for i := 1; i < nbRow; i++ {
-		rowCoeffs[i] = extapi.Mul(rowCoeffs[i-1], commitment)
+	rowCoeffs[1] = r
+	for i := 2; i < nbRow; i++ {
+		rowCoeffs[i] = extapi.Mul(rowCoeffs[i-1], r)
 	}
-	return rowCoeffs, commitment
+	return rowCoeffs, commitment, nil
 }
 
 func randLinearCombination(api frontend.API, rowCoeffs []frontend.Variable, row []frontend.Variable) frontend.Variable {

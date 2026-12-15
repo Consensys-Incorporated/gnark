@@ -171,6 +171,28 @@ func TestVariableExp(t *testing.T) {
 	assert.NoError(err)
 }
 
+// TestVariableExpAllOnesExponent checks that a witness exponent equal to the
+// emulation modulus 2^512-1 is used as an integer and not reduced to zero.
+func TestVariableExpAllOnesExponent(t *testing.T) {
+	assert := test.NewAssert(t)
+	modulus := big.NewInt(7)
+	base := big.NewInt(3)
+	exp := emparams.Mod1e512{}.Modulus()
+	expected := new(big.Int).Exp(base, exp, modulus) // 6
+	circuit := &variableExp[emparams.Mod1e512]{}
+	solve := func(expected *big.Int) error {
+		return test.IsSolved(circuit, &variableExp[emparams.Mod1e512]{
+			Modulus:  ValueOf[emparams.Mod1e512](modulus),
+			Base:     ValueOf[emparams.Mod1e512](base),
+			Exp:      ValueOf[emparams.Mod1e512](exp),
+			Expected: ValueOf[emparams.Mod1e512](expected),
+		}, ecc.BLS12_377.ScalarField())
+	}
+	assert.NoError(solve(expected))
+	// result for exponent 0
+	assert.Error(solve(big.NewInt(1)))
+}
+
 // variableExpConstZeroBase exercises [Field.ModExp] with a *structurally
 // constant* zero base, i.e. the compile-time zero element returned by
 // [Field.Zero] which carries no limbs at all. This is the input which takes the
@@ -213,6 +235,9 @@ func TestVariableExpConstZeroBase(t *testing.T) {
 		// with the general path here.
 		{"zero exponent mod one", big.NewInt(0), big.NewInt(1), big.NewInt(0)},
 		{"one exponent mod one", big.NewInt(1), big.NewInt(1), big.NewInt(0)},
+		// 2^N-1 exponent must be treated as a non-zero integer, not 0.
+		{"all-ones exponent", emparams.Mod1e512{}.Modulus(), big.NewInt(7), big.NewInt(0)},
+		{"all-ones exponent mod all-ones", emparams.Mod1e512{}.Modulus(), emparams.Mod1e512{}.Modulus(), big.NewInt(0)},
 	}
 
 	for _, tc := range testCases {
@@ -491,4 +516,215 @@ func TestConstantZeroModulusRejected(t *testing.T) {
 	_, err := frontend.Compile(bn254ScalarField(), r1cs.NewBuilder, &constZeroModulusCircuit[emparams.Mod1e256]{})
 	assert.Error(err)
 	assert.Contains(err.Error(), "variable modulus must be non-zero")
+}
+
+// allOnesModulusCircuit runs the variable-modulus methods with a modulus equal
+// to the emulation modulus of T (2^256-1 for [emparams.Mod1e256]), given
+// either as a witness or as an in-circuit constant.
+type allOnesModulusCircuit[T FieldParams] struct {
+	Modulus             Element[T]
+	A, B                Element[T]
+	Product, Sum, Power Element[T]
+	constModulus        bool
+}
+
+func (c *allOnesModulusCircuit[T]) Define(api frontend.API) error {
+	f, err := NewField[T](api)
+	if err != nil {
+		return fmt.Errorf("new variable modulus: %w", err)
+	}
+	modulus := &c.Modulus
+	if c.constModulus {
+		var fp T
+		m := ValueOf[T](fp.Modulus())
+		modulus = &m
+	}
+	f.ModAssertIsEqual(f.ModMul(&c.A, &c.B, modulus), &c.Product, modulus)
+	f.ModAssertIsEqual(f.ModAdd(&c.A, &c.B, modulus), &c.Sum, modulus)
+	// ModExp returns the canonical residue, which is smaller than the modulus,
+	// so the comparison in T is an integer comparison.
+	f.AssertIsEqual(f.ModExp(&c.A, &c.B, modulus), &c.Power)
+	return nil
+}
+
+func TestVariableModulusAllOnes(t *testing.T) {
+	assert := test.NewAssert(t)
+	modulus := emparams.Mod1e256{}.Modulus()
+	a, _ := rand.Int(rand.Reader, modulus)
+	b, _ := rand.Int(rand.Reader, modulus)
+	product := new(big.Int).Mul(a, b)
+	product.Mod(product, modulus)
+	sum := new(big.Int).Add(a, b)
+	sum.Mod(sum, modulus)
+	power := new(big.Int).Exp(a, b, modulus)
+	assign := func(power *big.Int) *allOnesModulusCircuit[emparams.Mod1e256] {
+		return &allOnesModulusCircuit[emparams.Mod1e256]{
+			Modulus: ValueOf[emparams.Mod1e256](modulus),
+			A:       ValueOf[emparams.Mod1e256](a),
+			B:       ValueOf[emparams.Mod1e256](b),
+			Product: ValueOf[emparams.Mod1e256](product),
+			Sum:     ValueOf[emparams.Mod1e256](sum),
+			Power:   ValueOf[emparams.Mod1e256](power),
+		}
+	}
+	for _, constModulus := range []bool{false, true} {
+		assert.Run(func(assert *test.Assert) {
+			circuit := &allOnesModulusCircuit[emparams.Mod1e256]{constModulus: constModulus}
+			wrong := new(big.Int).Add(power, big.NewInt(1))
+			// the test engine does not see the in-circuit modulus as a
+			// constant, so also compile the circuit to cover the compile-time
+			// checks on a constant modulus.
+			assert.NoError(test.IsSolved(circuit, assign(power), ecc.BLS12_377.ScalarField()))
+			assert.Error(test.IsSolved(circuit, assign(wrong), ecc.BLS12_377.ScalarField()))
+			assert.NoError(solveCircuit(t, circuit, assign(power)))
+			assert.Error(solveCircuit(t, circuit, assign(wrong)))
+		}, fmt.Sprintf("const=%t", constModulus))
+	}
+}
+
+// rawElementFromBigInt builds an Element[T] whose limbs directly encode v in
+// base 2^BitsPerLimb without reducing modulo T.Modulus(). This allows tests to
+// supply non-canonical witnesses in [T.Modulus(), 2^BitLen).
+func rawElementFromBigInt[T FieldParams](v *big.Int) Element[T] {
+	var fp T
+	nbLimbs := int(fp.NbLimbs())
+	bpl := fp.BitsPerLimb()
+	mask := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), bpl), big.NewInt(1))
+	limbs := make([]frontend.Variable, nbLimbs)
+	tmp := new(big.Int).Set(v)
+	for i := range nbLimbs {
+		limbs[i] = new(big.Int).And(tmp, mask)
+		tmp.Rsh(tmp, bpl)
+	}
+	return Element[T]{Limbs: limbs}
+}
+
+// constAllOnesExpCircuit tests [Field.ModExp] with a constant exponent equal to
+// 2^N-1 constructed via [Field.NewElement] (which sets internal=true).
+type constAllOnesExpCircuit[T FieldParams] struct {
+	Base, Modulus, Expected Element[T]
+	zeroBase                bool
+}
+
+func (c *constAllOnesExpCircuit[T]) Define(api frontend.API) error {
+	f, err := NewField[T](api)
+	if err != nil {
+		return err
+	}
+	var fp T
+	exp := f.NewElement(fp.Modulus())
+	base := &c.Base
+	if c.zeroBase {
+		base = f.Zero()
+	}
+	res := f.ModExp(base, exp, &c.Modulus)
+	f.AssertIsEqual(res, &c.Expected)
+	return nil
+}
+
+func TestVariableExpConstAllOnesExponent(t *testing.T) {
+	assert := test.NewAssert(t)
+	type T = emparams.Mod1e256
+	ones := T{}.Modulus()
+	mod := big.NewInt(7)
+
+	assert.Run(func(assert *test.Assert) {
+		base := big.NewInt(3)
+		want := new(big.Int).Exp(base, ones, mod)
+		circuit := &constAllOnesExpCircuit[T]{}
+		assign := func(exp *big.Int) *constAllOnesExpCircuit[T] {
+			return &constAllOnesExpCircuit[T]{
+				Base:     ValueOf[T](base),
+				Modulus:  ValueOf[T](mod),
+				Expected: ValueOf[T](exp),
+			}
+		}
+		assert.NoError(solveCircuit(t, circuit, assign(want)))
+		assert.Error(solveCircuit(t, circuit, assign(big.NewInt(1))))
+	}, "witness base")
+
+	assert.Run(func(assert *test.Assert) {
+		circuit := &constAllOnesExpCircuit[T]{zeroBase: true}
+		assign := func(exp *big.Int) *constAllOnesExpCircuit[T] {
+			return &constAllOnesExpCircuit[T]{
+				Base:     ValueOf[T](0),
+				Modulus:  ValueOf[T](mod),
+				Expected: ValueOf[T](exp),
+			}
+		}
+		assert.NoError(solveCircuit(t, circuit, assign(big.NewInt(0))))
+		assert.Error(solveCircuit(t, circuit, assign(big.NewInt(1))))
+	}, "const zero base")
+}
+
+// primeModExpBoundExpCircuit binds a witness exponent via AssertIsEqual (mod p)
+// and then calls ModExp. On a prime field T (p < 2^BitLen-1), a malicious
+// prover supplying exp+p must still obtain base^exp mod m, not base^(exp+p).
+type primeModExpBoundExpCircuit struct {
+	Base, Exp, PublicExp, Modulus, Expected Element[emparams.BN254Fp]
+}
+
+func (c *primeModExpBoundExpCircuit) Define(api frontend.API) error {
+	f, err := NewField[emparams.BN254Fp](api)
+	if err != nil {
+		return err
+	}
+	f.AssertIsEqual(&c.Exp, &c.PublicExp)
+	res := f.ModExp(&c.Base, &c.Exp, &c.Modulus)
+	f.ModAssertIsEqual(res, &c.Expected, &c.Modulus)
+	return nil
+}
+
+func TestModExpPrimeFieldCanonicalizesExponent(t *testing.T) {
+	assert := test.NewAssert(t)
+	p := emparams.BN254Fp{}.Modulus()
+	base := big.NewInt(3)
+	mod := big.NewInt(1000003)
+	pubExp := big.NewInt(1)
+	shiftedExp := new(big.Int).Add(pubExp, p) // fits in 254 bits, congruent to 1 mod p
+
+	honest := new(big.Int).Exp(base, pubExp, mod)
+	forged := new(big.Int).Exp(base, shiftedExp, mod)
+	assert.NotEqual(0, honest.Cmp(forged))
+
+	circuit := &primeModExpBoundExpCircuit{}
+	// Prover supplies exp+p and claims base^(exp+p) mod m: must be rejected.
+	assert.Error(solveCircuit(t, circuit, &primeModExpBoundExpCircuit{
+		Base:      ValueOf[emparams.BN254Fp](base),
+		Exp:       rawElementFromBigInt[emparams.BN254Fp](shiftedExp),
+		PublicExp: ValueOf[emparams.BN254Fp](pubExp),
+		Modulus:   ValueOf[emparams.BN254Fp](mod),
+		Expected:  ValueOf[emparams.BN254Fp](forged),
+	}))
+	// Canonical result base^exp mod m is accepted.
+	assert.NoError(solveCircuit(t, circuit, &primeModExpBoundExpCircuit{
+		Base:      ValueOf[emparams.BN254Fp](base),
+		Exp:       rawElementFromBigInt[emparams.BN254Fp](shiftedExp),
+		PublicExp: ValueOf[emparams.BN254Fp](pubExp),
+		Modulus:   ValueOf[emparams.BN254Fp](mod),
+		Expected:  ValueOf[emparams.BN254Fp](honest),
+	}))
+}
+
+func TestVariableModulusGreaterThanPrimeRejected(t *testing.T) {
+	assert := test.NewAssert(t)
+	p := emparams.BN254Fp{}.Modulus()
+	mOver := new(big.Int).Add(p, big.NewInt(5)) // fits in 254 bits, but > p
+	a, b := big.NewInt(3), big.NewInt(5)
+
+	circuit := &modMulCanonicalCircuit[emparams.BN254Fp]{}
+	// Witness modulus > p must be rejected by checkModulus.
+	assert.Error(solveCircuit(t, circuit, &modMulCanonicalCircuit[emparams.BN254Fp]{
+		Modulus:  rawElementFromBigInt[emparams.BN254Fp](mOver),
+		A:        ValueOf[emparams.BN254Fp](a),
+		B:        ValueOf[emparams.BN254Fp](b),
+		Expected: ValueOf[emparams.BN254Fp](big.NewInt(15)),
+	}))
+	// Witness modulus == p is allowed.
+	assert.NoError(solveCircuit(t, circuit, &modMulCanonicalCircuit[emparams.BN254Fp]{
+		Modulus:  ValueOf[emparams.BN254Fp](p),
+		A:        ValueOf[emparams.BN254Fp](a),
+		B:        ValueOf[emparams.BN254Fp](b),
+		Expected: ValueOf[emparams.BN254Fp](big.NewInt(15)),
+	}))
 }

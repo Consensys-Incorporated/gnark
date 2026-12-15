@@ -15,6 +15,9 @@ func New(api frontend.API) (hash.StateStorer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("could not create poseidon2 hasher: %w", err)
 	}
+	if f.Width() != 2 {
+		return nil, fmt.Errorf("poseidon2 Merkle-Damgard hasher requires width 2, got %d", f.Width())
+	}
 	return hash.NewMerkleDamgardHasher(api, f, 0), nil
 }
 

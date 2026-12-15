@@ -3,8 +3,13 @@ package poseidon2
 import (
 	"fmt"
 	"math/big"
+	"sync"
 
 	"github.com/consensys/gnark-crypto/ecc"
+	"github.com/consensys/gnark-crypto/field/babybear"
+	poseidonbabybear "github.com/consensys/gnark-crypto/field/babybear/poseidon2"
+	"github.com/consensys/gnark-crypto/field/koalabear"
+	poseidonkoalabear "github.com/consensys/gnark-crypto/field/koalabear/poseidon2"
 	"github.com/consensys/gnark-crypto/field/mamabear"
 	poseidonmamabear "github.com/consensys/gnark-crypto/field/mamabear/poseidon2"
 	"github.com/consensys/gnark/internal/utils"
@@ -16,6 +21,8 @@ import (
 //
 // [GetDefaultParameters] only takes a curve ID, so it cannot reach the small
 // fields: they have no curve ID at all.
+//
+// Returned parameters may be shared across calls; callers must not modify them.
 func GetDefaultParametersForField(modulus *big.Int) (Parameters, error) {
 	if curve := utils.FieldToCurve(modulus); curve != ecc.UNKNOWN {
 		return GetDefaultParameters(curve)
@@ -23,18 +30,24 @@ func GetDefaultParametersForField(modulus *big.Int) (Parameters, error) {
 	if modulus.Cmp(mamabear.Modulus()) == 0 {
 		return mamabearParameters()
 	}
+	if modulus.Cmp(koalabear.Modulus()) == 0 {
+		return koalabearParameters()
+	}
+	if modulus.Cmp(babybear.Modulus()) == 0 {
+		return babybearParameters()
+	}
 	return Parameters{}, fmt.Errorf("field %s not supported", modulus)
 }
 
-// mamabearParameters builds the in-circuit parameters from gnark-crypto's
-// mamabear Poseidon2 defaults: width 16, 6 full rounds, 21 partial rounds and a
-// degree-3 S-box.
+// mamabearParameters builds and caches the in-circuit parameters from
+// gnark-crypto's mamabear Poseidon2 defaults: width 16, 6 full rounds, 21
+// partial rounds and a degree-3 S-box.
 //
 // The round keys, the internal diagonal and the choice of external matrix are
 // all read off the gnark-crypto parameters, so no constant is transcribed here
 // and a change on that side surfaces as an error rather than as a permutation
 // which silently disagrees with the native one.
-func mamabearParameters() (Parameters, error) {
+var mamabearParameters = sync.OnceValues(func() (Parameters, error) {
 	p := poseidonmamabear.GetDefaultParameters()
 
 	diagM1, err := diagM1Of(elementsToBigInts(p.InternalMatrix()), mamabear.Modulus())
@@ -65,6 +78,106 @@ func mamabearParameters() (Parameters, error) {
 		}
 	}
 	return res, nil
+})
+
+// koalabearParameters builds and caches the in-circuit parameters from
+// gnark-crypto's koalabear Poseidon2 defaults: width 16, 6 full rounds, 21
+// partial rounds and a degree-3 S-box. As for mamabear, everything is read off
+// the gnark-crypto parameters.
+var koalabearParameters = sync.OnceValues(func() (Parameters, error) {
+	p := poseidonkoalabear.GetDefaultParameters()
+
+	diagM1, err := diagM1Of(koalabearElementsToBigInts(p.InternalMatrix()), koalabear.Modulus())
+	if err != nil {
+		return Parameters{}, fmt.Errorf("koalabear poseidon2: internal matrix: %w", err)
+	}
+	externalMatrix, err := externalMatrixOf(koalabearElementsToBigInts(p.ExternalMatrix()))
+	if err != nil {
+		return Parameters{}, fmt.Errorf("koalabear poseidon2: external matrix: %w", err)
+	}
+
+	res := Parameters{
+		Width:           p.Width,
+		DegreeSBox:      poseidonkoalabear.DegreeSBox(),
+		NbFullRounds:    p.NbFullRounds,
+		NbPartialRounds: p.NbPartialRounds,
+		RoundKeys:       make([][]big.Int, len(p.RoundKeys)),
+		DiagM1:          diagM1,
+		ExternalMatrix:  externalMatrix,
+	}
+	if res.Width != len(res.DiagM1) {
+		return Parameters{}, fmt.Errorf("koalabear poseidon2: width %d does not match the %d diagonal entries", res.Width, len(res.DiagM1))
+	}
+	for i := range res.RoundKeys {
+		res.RoundKeys[i] = make([]big.Int, len(p.RoundKeys[i]))
+		for j := range res.RoundKeys[i] {
+			p.RoundKeys[i][j].BigInt(&res.RoundKeys[i][j])
+		}
+	}
+	return res, nil
+})
+
+// babybearParameters builds and caches the in-circuit parameters from
+// gnark-crypto's babybear Poseidon2 defaults: width 16, 8 full rounds, 13
+// partial rounds and a degree-7 S-box. As for mamabear and koalabear,
+// everything is read off the gnark-crypto parameters.
+var babybearParameters = sync.OnceValues(func() (Parameters, error) {
+	p := poseidonbabybear.GetDefaultParameters()
+
+	diagM1, err := diagM1Of(babybearElementsToBigInts(p.InternalMatrix()), babybear.Modulus())
+	if err != nil {
+		return Parameters{}, fmt.Errorf("babybear poseidon2: internal matrix: %w", err)
+	}
+	externalMatrix, err := externalMatrixOf(babybearElementsToBigInts(p.ExternalMatrix()))
+	if err != nil {
+		return Parameters{}, fmt.Errorf("babybear poseidon2: external matrix: %w", err)
+	}
+
+	res := Parameters{
+		Width:           p.Width,
+		DegreeSBox:      poseidonbabybear.DegreeSBox(),
+		NbFullRounds:    p.NbFullRounds,
+		NbPartialRounds: p.NbPartialRounds,
+		RoundKeys:       make([][]big.Int, len(p.RoundKeys)),
+		DiagM1:          diagM1,
+		ExternalMatrix:  externalMatrix,
+	}
+	if res.Width != len(res.DiagM1) {
+		return Parameters{}, fmt.Errorf("babybear poseidon2: width %d does not match the %d diagonal entries", res.Width, len(res.DiagM1))
+	}
+	for i := range res.RoundKeys {
+		res.RoundKeys[i] = make([]big.Int, len(p.RoundKeys[i]))
+		for j := range res.RoundKeys[i] {
+			p.RoundKeys[i][j].BigInt(&res.RoundKeys[i][j])
+		}
+	}
+	return res, nil
+})
+
+// babybearElementsToBigInts converts a matrix of babybear elements to big
+// integers.
+func babybearElementsToBigInts(m [][]babybear.Element) [][]big.Int {
+	res := make([][]big.Int, len(m))
+	for i := range m {
+		res[i] = make([]big.Int, len(m[i]))
+		for j := range m[i] {
+			m[i][j].BigInt(&res[i][j])
+		}
+	}
+	return res
+}
+
+// koalabearElementsToBigInts converts a matrix of koalabear elements to big
+// integers.
+func koalabearElementsToBigInts(m [][]koalabear.Element) [][]big.Int {
+	res := make([][]big.Int, len(m))
+	for i := range m {
+		res[i] = make([]big.Int, len(m[i]))
+		for j := range m[i] {
+			m[i][j].BigInt(&res[i][j])
+		}
+	}
+	return res
 }
 
 // elementsToBigInts converts a matrix of mamabear elements to big integers.
