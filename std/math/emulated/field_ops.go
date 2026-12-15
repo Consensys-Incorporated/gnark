@@ -198,6 +198,18 @@ func (f *Field[T]) add(a, b *Element[T], nextOverflow uint) *Element[T] {
 	return f.newInternalElement(limbs, nextOverflow)
 }
 
+// Sum returns the sum of the inputs. Doesn't mutate the inputs.
+//
+// Every limb of an input with overflow o is less than 2^(BitsPerLimb+o), so
+// the limbs of the sum of n inputs are less than
+// n*2^(BitsPerLimb+maxOverflow_i) <= 2^(BitsPerLimb+maxOverflow_i+ceil(log2(n))),
+// where ceil(log2(n)) = bits.Len(n-1). If this would exceed the maximal
+// allowed overflow, then Sum first reduces the inputs whose overflow is too
+// large. If even the reduced inputs leave no room for the n additions, then
+// it partitions the inputs into chunks of size 2^(maxOverflow-reducedOverflow),
+// sums each chunk, and combines the chunk sums recursively. Thus the overflow
+// of the result never exceeds the bound which later reductions and equality
+// checks rely on.
 func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 	if len(inputs) == 0 {
 		return f.Zero()
@@ -205,18 +217,50 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 	if len(inputs) == 1 {
 		return inputs[0]
 	}
-	overflow := uint(0)
-	nbLimbs := 0
 	for i := range inputs {
 		f.enforceWidthConditional(inputs[i])
-		if inputs[i].overflow > overflow {
-			overflow = inputs[i].overflow
-		}
-		if len(inputs[i].Limbs) > nbLimbs {
-			nbLimbs = len(inputs[i].Limbs)
-		}
 	}
-	addOverflow := bits.Len(uint(len(inputs)))
+	overflow, nbLimbs := maxOverflowAndLimbs(inputs)
+	addOverflow := uint(bits.Len(uint(len(inputs) - 1)))
+	reducedOverflow := uint(f.smallAdditionalOverflow())
+	if overflow+addOverflow > f.maxOverflow() && reducedOverflow+addOverflow <= f.maxOverflow() {
+		// reduce the inputs which do not leave room for the additions. We
+		// copy the slice to not mutate the caller's inputs and cache by
+		// pointer so aliased inputs (e.g. Sum(acc, acc)) are reduced once.
+		reduced := make([]*Element[T], len(inputs))
+		reducedCache := make(map[*Element[T]]*Element[T])
+		for i := range inputs {
+			if inputs[i].overflow+addOverflow > f.maxOverflow() {
+				r, ok := reducedCache[inputs[i]]
+				if !ok {
+					r = f.Reduce(inputs[i])
+					reducedCache[inputs[i]] = r
+				}
+				reduced[i] = r
+			} else {
+				reduced[i] = inputs[i]
+			}
+		}
+		inputs = reduced
+		overflow, nbLimbs = maxOverflowAndLimbs(inputs)
+	}
+	if overflow+addOverflow > f.maxOverflow() {
+		// even reduced inputs leave no room for the additions (very many
+		// inputs or a small native field). Partition into maximal chunks of
+		// reduced-input capacity so tail chunks stay below maxOverflow and
+		// avoid redundant reductions when combining. Refresh
+		// smallAdditionalOverflow in case Reduce crossed the threshold above.
+		reducedOverflow = uint(f.smallAdditionalOverflow())
+		if f.maxOverflow() <= reducedOverflow {
+			panic(fmt.Sprintf("emulated: max overflow %d leaves no room above reduced overflow %d", f.maxOverflow(), reducedOverflow))
+		}
+		chunkSize := 1 << (f.maxOverflow() - reducedOverflow)
+		chunks := make([]*Element[T], 0, (len(inputs)+chunkSize-1)/chunkSize)
+		for i := 0; i < len(inputs); i += chunkSize {
+			chunks = append(chunks, f.Sum(inputs[i:min(i+chunkSize, len(inputs))]...))
+		}
+		return f.Sum(chunks...)
+	}
 	limbs := make([]frontend.Variable, nbLimbs)
 	for i := range limbs {
 		limbs[i] = 0
@@ -227,7 +271,15 @@ func (f *Field[T]) Sum(inputs ...*Element[T]) *Element[T] {
 		}
 	}
 	profile.RecordOperation("emulated.Sum", nbLimbs)
-	return f.newInternalElement(limbs, overflow+uint(addOverflow))
+	return f.newInternalElement(limbs, overflow+addOverflow)
+}
+
+func maxOverflowAndLimbs[T FieldParams](inputs []*Element[T]) (overflow uint, nbLimbs int) {
+	for i := range inputs {
+		overflow = max(overflow, inputs[i].overflow)
+		nbLimbs = max(nbLimbs, len(inputs[i].Limbs))
+	}
+	return overflow, nbLimbs
 }
 
 // Sub subtracts b from a and returns it. Reduces locally if wouldn't fit into
