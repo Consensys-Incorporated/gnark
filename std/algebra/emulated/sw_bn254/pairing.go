@@ -498,28 +498,28 @@ func (pr *Pairing) MuxGt(sel frontend.Variable, inputs ...*GTEl) *GTEl {
 	return &ret
 }
 
-func (pr *Pairing) computeTwistEquation(Q *G2Affine) (left, right *fields_bn254.E2) {
+func (pr *Pairing) computeTwistEquation(Q *G2Affine) (left, right *fields_bn254.E2, isInfinity frontend.Variable) {
 	// Twist: Y² == X³ + aX + b, where a=0 and b=3/(9+u)
 	// (X,Y) ∈ {Y² == X³ + aX + b} U (0,0)
 
 	// if Q=(0,0) we assign b=0 otherwise 3/(9+u), and continue
-	selector := pr.api.And(pr.Ext2.IsZero(&Q.P.X), pr.Ext2.IsZero(&Q.P.Y))
-	b := pr.Ext2.Select(selector, pr.Ext2.Zero(), pr.bTwist)
+	isInfinity = pr.api.And(pr.Ext2.IsZero(&Q.P.X), pr.Ext2.IsZero(&Q.P.Y))
+	b := pr.Ext2.Select(isInfinity, pr.Ext2.Zero(), pr.bTwist)
 
 	left = pr.Ext2.Square(&Q.P.Y)
 	right = pr.Ext2.Cube(&Q.P.X)
 	right = pr.Ext2.Add(right, b)
-	return left, right
+	return left, right, isInfinity
 }
 
 func (pr *Pairing) AssertIsOnTwist(Q *G2Affine) {
-	left, right := pr.computeTwistEquation(Q)
+	left, right, _ := pr.computeTwistEquation(Q)
 	pr.Ext2.AssertIsEqual(left, right)
 }
 
 // IsOnTwist returns a boolean indicating if the G2 point is in the twist.
 func (pr *Pairing) IsOnTwist(Q *G2Affine) frontend.Variable {
-	left, right := pr.computeTwistEquation(Q)
+	left, right, _ := pr.computeTwistEquation(Q)
 	diff := pr.Ext2.Sub(left, right)
 	return pr.Ext2.IsZero(diff)
 }
@@ -550,23 +550,44 @@ func (pr *Pairing) computeG2ShortVector(Q *G2Affine) (_Q *G2Affine) {
 }
 
 func (pr *Pairing) AssertIsOnG2(Q *G2Affine) {
-	// 1- Check Q is on the curve
-	pr.AssertIsOnTwist(Q)
+	// 1- Check Q is on the curve. (0,0) is considered on the twist.
+	left, right, isInfinity := pr.computeTwistEquation(Q)
+	pr.Ext2.AssertIsEqual(left, right)
 
 	// 2- Check Q has the right subgroup order
 	// 		[r]Q == 0 <==>  ψ³([2x₀]Q) - ψ²([x₀]Q) - ψ([x₀]Q) - [x₀]Q == Q
 	// This is a valid short vector since x₀ ≠ 5422 mod 2196.
 	// See Sec. 3.1.2 (Example 1) in https://eprint.iacr.org/2022/348.
+	//
+	// Swap (0,0) for the G2 generator so computeG2ShortVector never hits 0/0
+	// slopes; every finite on-twist point has all nonzero denominators.
+	Q = pr.g2.Select(isInfinity, &G2Affine{P: *pr.g2.g2Gen}, Q)
 	_Q := pr.computeG2ShortVector(Q)
 	pr.g2.AssertIsEqual(Q, _Q)
 }
 
 // IsOnG2 returns a boolean indicating if the G2 point is on the curve and in
-// the subgroup.
+// the subgroup. The point at infinity, encoded (0,0), is in G2.
 func (pr *Pairing) IsOnG2(Q *G2Affine) frontend.Variable {
-	// 1 - is Q on curve
-	isOnCurve := pr.IsOnTwist(Q)
-	// 2 - is Q in the subgroup
+	// 1 - is Q on curve. (0,0) is considered on the twist.
+	left, right, isInfinity := pr.computeTwistEquation(Q)
+	isOnCurve := pr.Ext2.IsZero(pr.Ext2.Sub(left, right))
+	// 2 - is Q in the subgroup.
+	//
+	// computeG2ShortVector uses incomplete affine formulas. Every finite point
+	// Q ∈ E'(Fp²) \ {O} has all nonzero denominators:
+	//   - all 156 denominator multiples in scalarMulBySeed are coprime to
+	//     #E'(Fp²) = r·(2p - r) (and gcd(x₀, r·(2p - r)) = 1),
+	//   - #E'(Fp²) is odd (no 2-torsion), so double(psi2xQ) never divides by 0,
+	//   - ψ² = ϕ identically on E'(Fp²), so ψ⁴ - ψ² + 1 = 0, and the six p = ±q
+	//     collision endomorphisms across the three sub calls have Z[ζ₁₂]-norms
+	//     in {4, 13, 36, 37}, all coprime to r·(2p - r) (see
+	//     TestBN254G2ShortVectorChainGCD).
+	// For (0,0) and off-twist points the membership bit is already fixed by
+	// step 1 (1 and 0 respectively), so we substitute the G2 generator (a
+	// finite on-twist point in G2, returning isInSubgroup = 1).
+	useQ := pr.api.And(isOnCurve, pr.api.Sub(1, isInfinity))
+	Q = pr.g2.Select(useQ, Q, &G2Affine{P: *pr.g2.g2Gen})
 	_Q := pr.computeG2ShortVector(Q)
 	isInSubgroup := pr.g2.IsEqual(Q, _Q)
 	return pr.api.And(isOnCurve, isInSubgroup)

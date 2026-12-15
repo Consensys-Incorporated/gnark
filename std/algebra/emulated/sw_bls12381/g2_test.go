@@ -3,6 +3,7 @@ package sw_bls12381
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/big"
 	"testing"
@@ -1171,4 +1172,147 @@ func TestMultiScalarMulG2IncompleteZeroScalarRegression(t *testing.T) {
 		err := test.IsSolved(circuit, w(big.NewInt(0), forged), ecc.BN254.ScalarField())
 		assert.Error(err, "folded MSM with γ = 0 forged — soundness break")
 	}, "folded")
+}
+
+// TestScalarMulG2BySeedChainGCD verifies that every denominator multiple in
+// [G2.scalarMulBySeed] is nonzero and coprime to #E'(Fp²) = r·h₂, so no finite
+// on-twist point can hit a zero denominator (neither nonzero/0 nor 0/0).
+func TestScalarMulG2BySeedChainGCD(t *testing.T) {
+	x0, ok := new(big.Int).SetString("-d201000000010000", 16)
+	if !ok {
+		t.Fatal("parse seed")
+	}
+	negX0 := new(big.Int).Neg(x0)
+	// h₂ = (x₀^8 - 4x₀^7 + 5x₀^6 - 4x₀^4 + 6x₀^3 - 4x₀^2 - 4x₀ + 13) / 9
+	xPow := func(k int64) *big.Int { return new(big.Int).Exp(x0, big.NewInt(k), nil) }
+	mulC := func(c int64, v *big.Int) *big.Int { return new(big.Int).Mul(big.NewInt(c), v) }
+	h2 := new(big.Int).Set(xPow(8))
+	h2.Sub(h2, mulC(4, xPow(7)))
+	h2.Add(h2, mulC(5, xPow(6)))
+	h2.Sub(h2, mulC(4, xPow(4)))
+	h2.Add(h2, mulC(6, xPow(3)))
+	h2.Sub(h2, mulC(4, xPow(2)))
+	h2.Sub(h2, mulC(4, x0))
+	h2.Add(h2, big.NewInt(13))
+	if new(big.Int).Mod(h2, big.NewInt(9)).Sign() != 0 {
+		t.Fatal("h2 numerator not divisible by 9")
+	}
+	h2.Div(h2, big.NewInt(9))
+	r := fr_bls12381.Modulus()
+	// Norm of (ψ - x₀) over Z[ζ₁₂] is x₀⁴ - x₀² + 1 == r, coprime to h₂.
+	if new(big.Int).GCD(nil, nil, r, h2).Cmp(big.NewInt(1)) != 0 {
+		t.Fatal("expected gcd(r, h2) == 1")
+	}
+	order := new(big.Int).Mul(r, h2)
+
+	checkDenom := func(step string, v *big.Int) {
+		t.Helper()
+		if v.Sign() == 0 {
+			t.Fatalf("%s: zero denominator multiple", step)
+		}
+		absV := new(big.Int).Abs(v)
+		if g := new(big.Int).GCD(nil, nil, absV, order); g.Cmp(big.NewInt(1)) != 0 {
+			t.Fatalf("%s: denominator multiple %s shares factor %s with r*h2", step, absV, g)
+		}
+	}
+	dbl := func(step string, a *big.Int) *big.Int {
+		checkDenom(step+":a", a)
+		twoA := new(big.Int).Lsh(a, 1)
+		checkDenom(step+":2a", twoA)
+		return twoA
+	}
+	dblN := func(step string, a *big.Int, n int) *big.Int {
+		for range n {
+			a = dbl(step, a)
+		}
+		return a
+	}
+	add := func(step string, a, b *big.Int) *big.Int {
+		checkDenom(step+":a-b", new(big.Int).Sub(a, b))
+		checkDenom(step+":a+b", new(big.Int).Add(a, b))
+		return new(big.Int).Add(a, b)
+	}
+	daa := func(step string, a, b *big.Int) *big.Int {
+		checkDenom(step+":a-b", new(big.Int).Sub(a, b))
+		checkDenom(step+":a+b", new(big.Int).Add(a, b))
+		checkDenom(step+":b", b)
+		res := new(big.Int).Add(new(big.Int).Lsh(a, 1), b)
+		checkDenom(step+":2a+b", res)
+		return res
+	}
+
+	q := big.NewInt(1)
+	q2 := dbl("q2", q)
+	q4 := dbl("q4", q2)
+	q8 := dbl("q8", q4)
+	q16 := dbl("q16", q8)
+	q18 := add("q18", q16, q2)
+	q32 := dbl("q32", q16)
+	q64 := dbl("q64", q32)
+	q128 := dbl("q128", q64)
+	q192 := add("q192", q128, q64)
+	z := add("z210", q192, q18)
+	z = dblN("dn7", z, 7)
+	z = daa("daa1", z, q)
+	z = dblN("dn32", z, 32)
+	z = add("add2", z, q)
+	z = dblN("dn16", z, 16)
+	if z.Cmp(negX0) != 0 {
+		t.Fatalf("chain computed %s, want -x0 = %s", z, negX0)
+	}
+}
+
+type assertIsOnG2Circuit struct {
+	Q G2Affine
+}
+
+func (c *assertIsOnG2Circuit) Define(api frontend.API) error {
+	g2, err := NewG2(api)
+	if err != nil {
+		return err
+	}
+	g2.AssertIsOnG2(&c.Q)
+	return nil
+}
+
+func divE2HintStrictNonzero() (solver.HintID, solver.Hint) {
+	var id solver.HintID
+	for _, h := range fields_bls12381.GetHints() {
+		if name := solver.GetHintName(h); len(name) >= len(".divE2Hint") && name[len(name)-len(".divE2Hint"):] == ".divE2Hint" {
+			id = solver.GetHintID(h)
+			break
+		}
+	}
+	if id == 0 {
+		panic("divE2Hint not found")
+	}
+	return id, func(_ *big.Int, in, out []*big.Int) error {
+		return emulated.UnwrapHint(in, out, func(p *big.Int, e, o []*big.Int) error {
+			if new(big.Int).Mod(e[2], p).Sign() == 0 && new(big.Int).Mod(e[3], p).Sign() == 0 {
+				return errors.New("E2 division by zero")
+			}
+			var a, b, c bls12381.E2
+			a.A0.SetBigInt(e[0])
+			a.A1.SetBigInt(e[1])
+			b.A0.SetBigInt(e[2])
+			b.A1.SetBigInt(e[3])
+			c.Inverse(&b).Mul(&c, &a)
+			c.A0.BigInt(o[0])
+			c.A1.BigInt(o[1])
+			return nil
+		})
+	}
+}
+
+func TestAssertIsOnG2InfinityStrictHint(t *testing.T) {
+	assert := test.NewAssert(t)
+	w := &assertIsOnG2Circuit{Q: NewG2Affine(bls12381.G2Affine{})}
+	strictID, strictH := divE2HintStrictNonzero()
+	assert.NoError(test.IsSolved(&assertIsOnG2Circuit{}, w, ecc.BN254.ScalarField(),
+		test.WithReplacementHint(strictID, strictH)), "AssertIsOnG2((0,0)) must solve without dividing by zero")
+	var one bls12381.E2
+	one.SetOne()
+	zID, zH := divE2HintZeroOverZero(one)
+	assert.NoError(test.IsSolved(&assertIsOnG2Circuit{}, w, ecc.BN254.ScalarField(),
+		test.WithReplacementHint(zID, zH)), "AssertIsOnG2((0,0)) must not depend on 0/0 hint")
 }
