@@ -154,6 +154,7 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 	if err != nil {
 		return err
 	}
+	cfg.SetDefaultPragmaVersion(solidity.DefaultBLS12381PragmaVersion)
 	// The generated contract only embeds CommitmentKeys[0] and only pairs
 	// commitments[0], while the decompression loop and the public input MSM
 	// consume all the commitments. For more than one commitment the contract is

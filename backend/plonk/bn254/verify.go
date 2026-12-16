@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"math/bits"
 	"text/template"
 	"time"
 
@@ -394,6 +395,13 @@ func deriveRandomness(fs *fiatshamir.Transcript, challenge string, points ...*cu
 //
 // Code has not been audited and is provided as-is, we make no guarantees or warranties to its safety and reliability.
 func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.ExportOption) error {
+	if len(vk.CommitmentConstraintIndexes) != len(vk.Qcp) {
+		return fmt.Errorf("invalid verifying key: %d commitment constraint indexes for %d Qcp commitments", len(vk.CommitmentConstraintIndexes), len(vk.Qcp))
+	}
+	if vk.Size < 2 || bits.OnesCount64(vk.Size) != 1 {
+		return fmt.Errorf("invalid verifying key: domain size %d must be a power of two >= 2", vk.Size)
+	}
+
 	funcMap := template.FuncMap{
 		"hex": func(i int) string {
 			return fmt.Sprintf("0x%x", i)
@@ -415,6 +423,15 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 			// not the most efficient hack, but it works better for .sol generation.
 			bv := new(big.Int)
 			x.BigInt(bv)
+			return bv.String()
+		},
+		"omegaPow": func(cci uint64) string {
+			exp := new(big.Int).SetUint64(vk.NbPublicVariables)
+			exp.Add(exp, new(big.Int).SetUint64(cci))
+			var w fr.Element
+			w.Exp(vk.Generator, exp)
+			bv := new(big.Int)
+			w.BigInt(bv)
 			return bv.String()
 		},
 		"fpstr": func(x fp.Element) string {

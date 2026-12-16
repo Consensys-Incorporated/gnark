@@ -1,10 +1,12 @@
 
 // SPDX-License-Identifier: MIT
 
-pragma solidity ^0.8.0;
+pragma solidity ^0.8.24;
 
 /// @title Groth16 verifier template.
 /// @notice Supports verifying Groth16 proofs over BLS12-381 using EIP-2537 precompiles.
+/// @dev Requires solc >= 0.8.24 with --evm-version cancun (or later) for mcopy,
+/// and EIP-2537 precompiles (Pectra/Prague) at runtime.
 contract Verifier {
 
     /// Some of the provided public input values are larger than the field modulus.
