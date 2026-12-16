@@ -925,7 +925,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         // ζ to ensure that the prover cannot control the random number.
         // Note: adding the other point ζω is not needed, as ω is known beforehand.
         {{ $offset = 0 }}
-        mcopy(mPtr, add(state, STATE_FOLDED_DIGESTS), 0x80){{ $offset = add $offset 0x60 }}
+        mcopy(mPtr, add(state, STATE_FOLDED_DIGESTS), 0x80){{ $offset = add $offset 0x80 }}
         calldatacopy(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X), 0x60){{ $offset = add $offset 0x60 }}
         calldatacopy(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X), 0x60){{ $offset = add $offset 0x60 }}
         calldatacopy(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X), 0x60){{ $offset = add $offset 0x60 }}
@@ -1072,7 +1072,24 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         mstore(add(mPtr, {{ hex $offset }}), mload(add(state, STATE_ZETA))){{ $offset = add $offset 0x20 }}
         mcopy(add(mPtr, {{ hex $offset }}), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x10)), 0x30){{ $offset = add $offset 0x30 }}
         mcopy(add(mPtr, {{ hex $offset }}), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x50)), 0x30){{ $offset = add $offset 0x30 }}
+        // Restore canonical 0x40 infinity flag for the computed linearized digest and VK points.
+        let lin := add(state, STATE_LINEARISED_POLYNOMIAL)
+        if iszero(or(or(mload(lin), mload(add(lin, 0x20))), or(mload(add(lin, 0x40)), mload(add(lin, 0x60))))) {
+          mstore8(add(mPtr, 0x40), 0x40)
+        }
         calldatacopy(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_L_COM_X), 0x120)
+        {{- $infOff := 0x1c0 }}
+        {{- if g1IsInfinity (index .Vk.S 0) }}
+        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
+        {{- end }}{{ $infOff = add $infOff 0x60 }}
+        {{- if g1IsInfinity (index .Vk.S 1) }}
+        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
+        {{- end }}{{ $infOff = add $infOff 0x60 }}
+        {{- range $index, $element := .Vk.CommitmentConstraintIndexes }}
+        {{- if g1IsInfinity (index $.Vk.Qcp $index) }}
+        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
+        {{- end }}{{ $infOff = add $infOff 0x60 }}
+        {{- end }}
         
         {{ $offset = $tmp }}
         mstore(add(mPtr, {{ hex $offset }}), mload(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA))) {{ $offset = add $offset 0x20 }}
@@ -1215,16 +1232,26 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         if iszero(and(ok, eq(returndatasize(), 0x80))) { error_ec_op() }
       }
 
-      /// @notice stores a point at dst, from src. The point in src is stored
-      /// as [x || y] where x and y are on 0x30 bytes, and in dst the point is stored
-      /// as [x || y] where x and y are on 0x40 bytes, the top 0x10 bytes being 0.
+      /// @notice decodes a canonical 96-byte uncompressed G1 point from calldata
+      /// into a 128-byte EIP-2537 slot at dst. Translates exact gnark infinity
+      /// (0x40 || 0^95) to EIP-2537 all-zeros and rejects unflagged all-zeros.
       /// @param dst destination pointer storing the new point
       /// @param src source pointer (calldata)
       function store_point_calldata(dst, src) {
-        mstore(dst, 0x00)
-        calldatacopy(add(dst, 0x10), src, 0x30)
-        mstore(add(dst, 0x40), 0x00)
-        calldatacopy(add(dst, 0x50), add(src, 0x30), 0x30)
+        let w0 := calldataload(src)
+        let w1 := calldataload(add(src, 0x20))
+        let w2 := calldataload(add(src, 0x40))
+        let rest := or(w1, w2)
+        if iszero(or(w0, rest)) {
+          error_ec_op()
+        }
+        if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
+          w0 := 0
+        }
+        mstore(dst, shr(128, w0))
+        mstore(add(dst, 0x20), or(shl(128, w0), shr(128, w1)))
+        mstore(add(dst, 0x40), shr(128, shl(128, w1)))
+        mstore(add(dst, 0x60), w2)
       }
       
       /// @param dst destination pointer storing the new point
@@ -1288,7 +1315,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         s2 := mload(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0))
         s2 := sub(R_MOD, s2)
         s1 := addmod(s1, s2, R_MOD)
-        s1 := sub(R_MOD, s1)
+        s1 := mod(sub(R_MOD, s1), R_MOD)
 
         mstore(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA), s1)
       }
