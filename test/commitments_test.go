@@ -3,14 +3,20 @@ package test
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
+	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	"github.com/consensys/gnark-crypto/ecc/bn254/kzg"
 	"github.com/consensys/gnark/backend"
 	groth16 "github.com/consensys/gnark/backend/groth16/bn254"
+	plonk "github.com/consensys/gnark/backend/plonk/bn254"
 	"github.com/consensys/gnark/backend/witness"
 	cs "github.com/consensys/gnark/constraint/bn254"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
+	"github.com/consensys/gnark/test/unsafekzg"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark/frontend"
@@ -209,6 +215,59 @@ func TestCommitment(t *testing.T) {
 			assert.CheckCircuit(hollow(assignment), WithValidAssignment(assignment), WithBackends(backend.GROTH16, backend.PLONK))
 		}, fmt.Sprintf("%d-%s", i, removePackageName(reflect.TypeOf(assignment).String())))
 	}
+}
+
+func TestConcurrentVerifyPreservesInputs(t *testing.T) {
+	field := ecc.BN254.ScalarField()
+	assignment := &commitmentCircuit{Public: []frontend.Variable{0}, X: []frontend.Variable{0}}
+	verifyTwice := func(t *testing.T, verify func() error) {
+		t.Helper()
+		var g errgroup.Group
+		g.Go(verify)
+		g.Go(verify)
+		require.NoError(t, g.Wait())
+	}
+
+	t.Run("groth16", func(t *testing.T) {
+		ccs, err := frontend.Compile(field, r1cs.NewBuilder, hollow(assignment))
+		require.NoError(t, err)
+		var pk groth16.ProvingKey
+		var vk groth16.VerifyingKey
+		require.NoError(t, groth16.Setup(ccs.(*cs.R1CS), &pk, &vk))
+		w, err := frontend.NewWitness(assignment, field)
+		require.NoError(t, err)
+		proof, err := groth16.Prove(ccs.(*cs.R1CS), &pk, w)
+		require.NoError(t, err)
+
+		// The public prefix shares a backing array with the secret witness.
+		full := w.Vector().(fr.Vector)
+		before := slices.Clone(full)
+		verifyTwice(t, func() error { return groth16.Verify(proof, &vk, full[:1]) })
+		require.Equal(t, before, full)
+	})
+
+	t.Run("plonk", func(t *testing.T) {
+		ccs, err := frontend.Compile(field, scs.NewBuilder, hollow(assignment))
+		require.NoError(t, err)
+		srs, lagrange, err := unsafekzg.NewSRS(ccs)
+		require.NoError(t, err)
+		pk, vk, err := plonk.Setup(ccs.(*cs.SparseR1CS), *srs.(*kzg.SRS), *lagrange.(*kzg.SRS))
+		require.NoError(t, err)
+		w, err := frontend.NewWitness(assignment, field)
+		require.NoError(t, err)
+		proof, err := plonk.Prove(ccs.(*cs.SparseR1CS), pk, w)
+		require.NoError(t, err)
+
+		// Leave room for all ten extra MSM points in the proof's backing array.
+		n := len(proof.Bsb22Commitments)
+		storage := make([]kzg.Digest, n+10)
+		copy(storage, proof.Bsb22Commitments)
+		proof.Bsb22Commitments = storage[:n]
+		before := slices.Clone(storage)
+		public := w.Vector().(fr.Vector)[:1]
+		verifyTwice(t, func() error { return plonk.Verify(proof, vk, public) })
+		require.Equal(t, before, storage)
+	})
 }
 
 func TestCommitmentDummySetup(t *testing.T) {

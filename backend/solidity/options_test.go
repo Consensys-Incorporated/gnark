@@ -13,6 +13,7 @@ import (
 	"github.com/consensys/gnark/backend/plonk"
 	"github.com/consensys/gnark/backend/solidity"
 	"github.com/consensys/gnark/test"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -236,6 +237,36 @@ func TestWriteContractsPlonkOptions(t *testing.T) {
 		err = vk.ExportSolidity(solf, newPlonkOptions()...)
 		solf.Close()
 		assert.NoError(err)
+	}
+}
+
+func TestGroth16ConcurrentExport(t *testing.T) {
+	for _, curve := range []ecc.ID{ecc.BN254, ecc.BLS12_381} {
+		t.Run(curve.String(), func(t *testing.T) {
+			encoded, err := os.ReadFile("testdata/blank_groth16_" + curveShortName(curve) + "_commit.vk")
+			require.NoError(t, err)
+			vk := groth16.NewVerifyingKey(curve)
+			_, err = vk.ReadFrom(bytes.NewReader(encoded))
+			require.NoError(t, err)
+
+			// Hold the first export inside template execution while the second
+			// reads the same key. A temporary sign change would invert its output.
+			r, w := io.Pipe()
+			defer r.Close()
+			go func() { w.CloseWithError(vk.ExportSolidity(w)) }()
+			var first, second bytes.Buffer
+			_, err = io.CopyN(&first, r, 1)
+			require.NoError(t, err)
+			require.NoError(t, vk.ExportSolidity(&second))
+			_, err = first.ReadFrom(r)
+			require.NoError(t, err)
+			require.Equal(t, first.Bytes(), second.Bytes())
+
+			var after bytes.Buffer
+			_, err = vk.WriteTo(&after)
+			require.NoError(t, err)
+			require.Equal(t, encoded, after.Bytes())
+		})
 	}
 }
 

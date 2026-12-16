@@ -76,6 +76,14 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 		close(chDone)
 	}()
 
+	// Earlier commitment hashes can be inputs to later commitments. Append them
+	// to private storage, never to the caller's witness backing array.
+	if expectedCommitments > 0 {
+		extended := make(fr.Vector, len(publicWitness), len(publicWitness)+expectedCommitments)
+		copy(extended, publicWitness)
+		publicWitness = extended
+	}
+
 	maxNbPublicCommitted := 0
 	for _, s := range vk.PublicAndCommitmentCommitted { // iterate over commitments
 		maxNbPublicCommitted = max(maxNbPublicCommitted, len(s))
@@ -217,7 +225,7 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 	}
 
 	if len(vk.PublicAndCommitmentCommitted) == 1 {
-		log.Warn().Msg("exporting solidity verifier only supports `sha256` as `HashToField`. The generated contract may not work for proofs generated with other hash functions.")
+		log.Warn().Str("hashToField", hashFnName).Msg("the prover must use the same hash-to-field function as the Solidity verifier")
 	}
 
 	tmpl, err := template.New("").Funcs(helpers).Parse(solidityTemplate)
@@ -225,27 +233,17 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 		return err
 	}
 
-	// negate Beta, Gamma and Delta, to avoid negating proof elements in the verifier
-	var betaNeg curve.G2Affine
-	betaNeg.Neg(&vk.G2.Beta)
-	beta := vk.G2.Beta
-	vk.G2.Beta = betaNeg
-	vk.G2.Gamma, vk.G2.gammaNeg = vk.G2.gammaNeg, vk.G2.Gamma
-	vk.G2.Delta, vk.G2.deltaNeg = vk.G2.deltaNeg, vk.G2.Delta
-
-	// execute template
-	err = tmpl.Execute(w, struct {
+	// Only the Solidity verifier needs negated points. Other callers may be
+	// reading the original key while the template executes.
+	data := struct {
 		Cfg solidity.ExportConfig
 		Vk  VerifyingKey
 	}{
 		Cfg: cfg,
 		Vk:  *vk,
-	})
-
-	// restore Beta, Gamma and Delta
-	vk.G2.Beta = beta
-	vk.G2.Gamma, vk.G2.gammaNeg = vk.G2.gammaNeg, vk.G2.Gamma
-	vk.G2.Delta, vk.G2.deltaNeg = vk.G2.deltaNeg, vk.G2.Delta
-
-	return err
+	}
+	data.Vk.G2.Beta.Neg(&vk.G2.Beta)
+	data.Vk.G2.Gamma = vk.G2.gammaNeg
+	data.Vk.G2.Delta = vk.G2.deltaNeg
+	return tmpl.Execute(w, &data)
 }
