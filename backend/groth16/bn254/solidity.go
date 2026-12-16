@@ -408,18 +408,28 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     /// @notice Reverts with PublicInputNotInField if the input is not in the field.
     /// @notice Computes the multi-scalar-multiplication of the public input
     /// elements and the verification key including the constant term.
+    {{- if gt $numWitness 0 }}
     /// @param input The public inputs. These are elements of the scalar field Fr.
+    {{- end }}
     {{- if gt $numCommitments 0 }}
     /// @param publicCommitments public inputs generated from pedersen commitments.
     /// @param commitments The Pedersen commitments from the proof.
     {{- end }}
     /// @return x The X coordinate of the resulting G1 point.
     /// @return y The Y coordinate of the resulting G1 point.
+    {{- if eq $numPublic 0 }}
+    function publicInputMSM()
+    internal pure returns (uint256 x, uint256 y) {
+        return (CONSTANT_X, CONSTANT_Y);
+    }
+    {{- else }}
     {{- if eq $numCommitments 0 }}
     function publicInputMSM(uint256[{{$numWitness}}] calldata input)
     {{- else }}
     function publicInputMSM(
+        {{- if gt $numWitness 0 }}
         uint256[{{$numWitness}}] calldata input,
+        {{- end }}
         uint256[{{$numCommitments}}] memory publicCommitments,
         uint256[{{mul 2 $numCommitments}}] memory commitments
     )
@@ -452,10 +462,12 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             {{- range $i := intRange $numPublic }}
             mstore(g, PUB_{{$i}}_X)
             mstore(add(g, 0x20), PUB_{{$i}}_Y)
+            {{- if lt $i $numWitness }}
             {{- if eq $i 0 }}
             s :=  calldataload(input)
-            {{- else if lt $i $numWitness }}
+            {{- else }}
             s :=  calldataload(add(input, {{mul $i 0x20}}))
+            {{- end }}
             {{- else if eq $i $numWitness }}
             s := mload(publicCommitments)
             {{- else}}
@@ -476,6 +488,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             revert PublicInputNotInField();
         }
     }
+    {{- end }}
 
     /// Compress a proof.
     /// @notice Will revert with InvalidProof if the curve points are invalid,
@@ -555,15 +568,19 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     /// @param compressedCommitments compressed Pedersen commitments from the proof.
     /// @param compressedCommitmentPok compressed proof of knowledge for the Pedersen commitments.
     {{- end }}
+    {{- if gt $numWitness 0 }}
     /// @param input the public input field elements in the scalar field Fr.
     /// Elements must be reduced.
+    {{- end }}
     function verifyCompressedProof(
-        uint256[4] calldata compressedProof,
-        {{- if gt $numCommitments 0}}
+        uint256[4] calldata compressedProof
+        {{- if gt $numCommitments 0}},
         uint256[{{$numCommitments}}] calldata compressedCommitments,
-        uint256 compressedCommitmentPok,
+        uint256 compressedCommitmentPok
         {{- end }}
+        {{- if gt $numWitness 0 }},
         uint256[{{$numWitness}}] calldata input
+        {{- end }}
     ) public view {
         {{- if gt $numCommitments 0 }}
         uint256[{{$numCommitments}}] memory publicCommitments;
@@ -649,10 +666,16 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             (uint256 Bx0, uint256 Bx1, uint256 By0, uint256 By1) = decompress_g2(compressedProof[2], compressedProof[1]);
             (uint256 Cx, uint256 Cy) = decompress_g1(compressedProof[3]);
             {{- if eq $numCommitments 0 }}
+            {{- if gt $numWitness 0 }}
             (uint256 Lx, uint256 Ly) = publicInputMSM(input);
             {{- else }}
+            (uint256 Lx, uint256 Ly) = publicInputMSM();
+            {{- end }}
+            {{- else }}
             (uint256 Lx, uint256 Ly) = publicInputMSM(
+                {{- if gt $numWitness 0 }}
                 input,
+                {{- end }}
                 publicCommitments,
                 commitments
             );
@@ -715,11 +738,15 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     /// Followed by Pedersen commitments ({{$numCommitments}} × 64 bytes) and proof of knowledge
     /// (64 bytes) = {{ sum 256 (mul (sum $numCommitments 1) 64) }} bytes total.
     {{- end }}
+    {{- if gt $numWitness 0 }}
     /// @param input the public input field elements in the scalar field Fr.
     /// Elements must be reduced.
+    {{- end }}
     function verifyProof(
-        bytes calldata proof,
+        bytes calldata proof
+        {{- if gt $numWitness 0 }},
         uint256[{{$numWitness}}] calldata input
+        {{- end }}
     ) public view {
         {{- if gt $numCommitments 0 }}
         require(proof.length == {{ sum 256 (mul (sum $numCommitments 1) 64) }}, "invalid proof length");
@@ -728,7 +755,11 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         {{- end }}
 
         {{- if eq $numCommitments 0 }}
+        {{- if gt $numWitness 0 }}
         (uint256 x, uint256 y) = publicInputMSM(input);
+        {{- else }}
+        (uint256 x, uint256 y) = publicInputMSM();
+        {{- end }}
         {{- else }}
         // Copy commitment points from proof bytes into memory for publicInputMSM
         uint256[{{mul 2 $numCommitments}}] memory commitments;
@@ -794,7 +825,9 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         }
 
         (uint256 x, uint256 y) = publicInputMSM(
+            {{- if gt $numWitness 0 }}
             input,
+            {{- end }}
             publicCommitments,
             commitments
         );

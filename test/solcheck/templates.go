@@ -50,6 +50,7 @@ func main() {
 
 	proofBytes, err := hex.DecodeString(proofHex)
 	checkErr(err, "decode proof hex")
+{{- if or (gt .NbPublicInputs 0) (ne .Backend "groth16") }}
 	inputBytes, err := hex.DecodeString(inputHex)
 	checkErr(err, "decode input hex")
 
@@ -58,9 +59,14 @@ func main() {
 	for i := range input {
 		input[i] = new(big.Int).SetBytes(inputBytes[32*i : 32*(i+1)])
 	}
+{{- end }}
 {{ if eq .Backend "groth16" }}
 	// verifyProof takes the raw MarshalSolidity() output and reverts on invalid proofs
+{{- if eq .NbPublicInputs 0 }}
+	calldata := verifier.PackVerifyProof(proofBytes)
+{{- else }}
 	calldata := verifier.PackVerifyProof(proofBytes, input)
+{{- end }}
 	_, err = instance.CallRaw(nil, calldata)
 	checkErr(err, "calling verifier on chain")
 	fmt.Printf("gas used: verifyProof=%d (estimate)\n", estimateGas(client, addr, calldata))
@@ -72,9 +78,17 @@ func main() {
 	checkErr(err, "compressing proof")
 	fmt.Printf("gas used: compressProof=%d (estimate)\n", estimateGas(client, addr, calldata))
 {{- if eq .NbCommitments 0 }}
+{{- if eq .NbPublicInputs 0 }}
+	calldata = verifier.PackVerifyCompressedProof(compressed)
+{{- else }}
 	calldata = verifier.PackVerifyCompressedProof(compressed, input)
+{{- end }}
+{{- else }}
+{{- if eq .NbPublicInputs 0 }}
+	calldata = verifier.PackVerifyCompressedProof(compressed.Compressed, compressed.CompressedCommitments, compressed.CompressedCommitmentPok)
 {{- else }}
 	calldata = verifier.PackVerifyCompressedProof(compressed.Compressed, compressed.CompressedCommitments, compressed.CompressedCommitmentPok, input)
+{{- end }}
 {{- end }}
 	_, err = instance.CallRaw(nil, calldata)
 	checkErr(err, "calling verifier with compressed proof on chain")

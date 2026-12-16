@@ -147,7 +147,9 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     /// @notice Uses BLS12-381 G1 MSM precompile (EIP-2537) for efficient computation.
     /// @notice Computes the multi-scalar-multiplication of the public input
     /// elements and the verification key including the constant term.
+    {{- if gt $numWitness 0 }}
     /// @param input The public inputs. These are elements of the scalar field Fr.
+    {{- end }}
     {{- if gt $numCommitments 0 }}
     /// @param publicCommitments public inputs generated from pedersen commitments.
     /// @param commitments The Pedersen commitments from the proof (padded to 128 bytes each).
@@ -156,11 +158,19 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     /// @return x_lo The low part of the X coordinate.
     /// @return y_hi The high part of the Y coordinate.
     /// @return y_lo The low part of the Y coordinate.
+    {{- if eq $numPublic 0 }}
+    function publicInputMSM()
+    internal pure returns (uint256 x_hi, uint256 x_lo, uint256 y_hi, uint256 y_lo) {
+        return (CONSTANT_X_HI, CONSTANT_X_LO, CONSTANT_Y_HI, CONSTANT_Y_LO);
+    }
+    {{- else }}
     {{- if eq $numCommitments 0 }}
     function publicInputMSM(uint256[{{$numWitness}}] calldata input)
     {{- else }}
     function publicInputMSM(
+        {{- if gt $numWitness 0 }}
         uint256[{{$numWitness}}] calldata input,
+        {{- end }}
         uint256[{{$numCommitments}}] memory publicCommitments,
         uint256[{{mul $numCommitments 4}}] memory commitments
     )
@@ -174,8 +184,6 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             mstore(add(f, 0x20), CONSTANT_X_LO)
             mstore(add(f, 0x40), CONSTANT_Y_HI)
             mstore(add(f, 0x60), CONSTANT_Y_LO)
-            {{- /* An empty MSM must be skipped if the fixed-size witness ABI gains zero-input support (#1968). */ -}}
-            {{- if gt $numPublic 0 }}
             let terms := add(f, 0x80)
             let s
             {{- range $i := intRange $numPublic }}
@@ -205,7 +213,6 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             success := and(success, eq(returndatasize(), 0x80))
             success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1ADD, f, 0x100, f, 0x80))
             success := and(success, eq(returndatasize(), 0x80))
-            {{- end }}
             {{- if gt $numCommitments 0 }}
             // verifyProof has already subgroup-checked this commitment in the Pedersen pairing.
             mcopy(add(f, 0x80), commitments, 0x80)
@@ -224,6 +231,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             revert PublicInputNotInField();
         }
     }
+    {{- end }}
 
     /// Verify an uncompressed Groth16 proof.
     /// @notice Reverts with InvalidProof if the proof is invalid or
@@ -235,11 +243,15 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     {{- if gt $numCommitments 0 }}
     /// Followed by commitments ({{$numCommitments}} × 96 bytes G1) and commitmentPok (96 bytes G1).
     {{- end }}
+    {{- if gt $numWitness 0 }}
     /// @param input the public input field elements in the scalar field Fr.
     /// Elements must be reduced.
+    {{- end }}
     function verifyProof(
-        bytes calldata proof,
+        bytes calldata proof
+        {{- if gt $numWitness 0 }},
         uint256[{{$numWitness}}] calldata input
+        {{- end }}
     ) public view {
         {{- if gt $numCommitments 0 }}
         require(proof.length == {{ sum 384 (mul (sum $numCommitments 1) 96) }}, "invalid proof length");
@@ -341,12 +353,18 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         }
 
         (uint256 Lx_hi, uint256 Lx_lo, uint256 Ly_hi, uint256 Ly_lo) = publicInputMSM(
+            {{- if gt $numWitness 0 }}
             input,
+            {{- end }}
             publicCommitments,
             commitments
         );
         {{- else }}
+        {{- if gt $numWitness 0 }}
         (uint256 Lx_hi, uint256 Lx_lo, uint256 Ly_hi, uint256 Ly_lo) = publicInputMSM(input);
+        {{- else }}
+        (uint256 Lx_hi, uint256 Lx_lo, uint256 Ly_hi, uint256 Ly_lo) = publicInputMSM();
+        {{- end }}
         {{- end }}
 
         // Verify the Groth16 pairing equation:
