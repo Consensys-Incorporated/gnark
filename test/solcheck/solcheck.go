@@ -77,6 +77,8 @@ type Proof struct {
 	PublicInputs []byte
 	// NbCommitments is the number of commitments in the proof (Groth16 only).
 	NbCommitments int
+	// VerifierHash, when non-nil, must match the deployed VERIFIER_HASH getter.
+	VerifierHash *[32]byte
 }
 
 // Verify deploys the contract previously processed by [Generate] in dir on a
@@ -117,6 +119,7 @@ func Verify(dir string, p Proof) error {
 		PublicInputs   string
 		NbPublicInputs int
 		NbCommitments  int
+		VerifierHash   string
 		Curve          string
 		Backend        string
 		Contract       string
@@ -128,6 +131,9 @@ func Verify(dir string, p Proof) error {
 		Curve:          curve,
 		Backend:        p.Backend.String(),
 		Contract:       contract,
+	}
+	if p.VerifierHash != nil {
+		data.VerifierHash = hex.EncodeToString(p.VerifierHash[:])
 	}
 	if err := executeTemplate(filepath.Join(dir, "main.go"), data); err != nil {
 		return err

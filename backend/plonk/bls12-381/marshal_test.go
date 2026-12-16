@@ -56,6 +56,7 @@ func TestVerifyingKeyLegacySerialization(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, int64(len(encoded)), n)
 	assert.Equal(t, KeyVersionLegacy, decoded.Version())
+	assert.Equal(t, vk.Hash(), decoded.Hash())
 
 	vk.version = KeyVersionLegacy
 	assert.Equal(t, vk, decoded)

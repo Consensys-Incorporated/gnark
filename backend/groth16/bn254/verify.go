@@ -238,11 +238,16 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 		return err
 	}
 
-	return tmpl.Execute(w, struct {
-		Cfg solidity.ExportConfig
-		Vk  *VerifyingKey
+	data := struct {
+		Cfg          solidity.ExportConfig
+		Vk           *VerifyingKey
+		VerifierHash [32]byte
 	}{
 		Cfg: cfg,
 		Vk:  vk,
-	})
+	}
+	if !cfg.OmitVerifierHash {
+		data.VerifierHash = vk.Hash()
+	}
+	return tmpl.Execute(w, &data)
 }

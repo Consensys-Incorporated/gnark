@@ -10,15 +10,15 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-// ExportOption defines option for altering the behavior of the prover in
-// Prove, ReadAndProve and IsSolved methods. See the descriptions of functions
-// returning instances of this type for implemented options.
+// ExportOption customizes a generated Solidity verifier.
 type ExportOption func(*ExportConfig) error
 
-// ExportConfig is the configuration for the prover with the options applied.
+// ExportConfig is the configuration for Solidity export with the options applied.
 type ExportConfig struct {
 	PragmaVersion string
 	HashToFieldFn hash.Hash
+	// OmitVerifierHash disables the built-in VERIFIER_HASH getter.
+	OmitVerifierHash bool
 	// Imports contains additional import statements to include in the generated contract.
 	// Each key is an import statement (without semicolon), sorted by key for deterministic output.
 	Imports map[string]struct{}
@@ -51,6 +51,19 @@ func NewExportConfig(opts ...ExportOption) (ExportConfig, error) {
 func WithPragmaVersion(version string) ExportOption {
 	return func(cfg *ExportConfig) error {
 		cfg.PragmaVersion = version
+		return nil
+	}
+}
+
+// WithoutVerifierHash omits the public bytes32 VERIFIER_HASH constant, for
+// example when [WithFunctions] provides a custom VERIFIER_HASH() getter.
+// By default the getter returns the verifying key's Hash. The hash identifies
+// only the key: different export options (including [WithHashToFieldFunction])
+// or verifier implementations can yield the same value. A registry must trust
+// the contract separately; the getter does not authenticate its bytecode.
+func WithoutVerifierHash() ExportOption {
+	return func(cfg *ExportConfig) error {
+		cfg.OmitVerifierHash = true
 		return nil
 	}
 }

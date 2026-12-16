@@ -1,0 +1,47 @@
+
+import (
+	{{ template "import_curve" . }}
+	"github.com/consensys/gnark/internal/backend/vkhash"
+)
+
+// Hash returns the canonical SHA-256 fingerprint specified by
+// [github.com/consensys/gnark/backend/groth16.VerifyingKey.Hash].
+// It does not validate the key or bind verifier configuration.
+func (vk *VerifyingKey) Hash() [32]byte {
+	h := vkhash.New("gnark/vk-hash/v1/groth16/{{toLower .CurveID}}")
+	// Reuse the encoding buffers even for large public input vectors.
+	var b1 [curve.SizeOfG1AffineUncompressed]byte
+	var b2 [curve.SizeOfG2AffineUncompressed]byte
+	g1 := func(p *curve.G1Affine) {
+		b1 = p.RawBytes()
+		h.Bytes(b1[:])
+	}
+	g2 := func(p *curve.G2Affine) {
+		b2 = p.RawBytes()
+		h.Bytes(b2[:])
+	}
+
+	g1(&vk.G1.Alpha)
+	g1(&vk.G1.Beta)
+	g1(&vk.G1.Delta)
+	h.Uint64(uint64(len(vk.G1.K)))
+	for i := range vk.G1.K {
+		g1(&vk.G1.K[i])
+	}
+	g2(&vk.G2.Beta)
+	g2(&vk.G2.Delta)
+	g2(&vk.G2.Gamma)
+	h.Uint64(uint64(len(vk.CommitmentKeys)))
+	for i := range vk.CommitmentKeys {
+		g2(&vk.CommitmentKeys[i].G)
+		g2(&vk.CommitmentKeys[i].GSigmaNeg)
+	}
+	h.Uint64(uint64(len(vk.PublicAndCommitmentCommitted)))
+	for _, indexes := range vk.PublicAndCommitmentCommitted {
+		h.Uint64(uint64(len(indexes)))
+		for _, index := range indexes {
+			h.Uint64(uint64(index))
+		}
+	}
+	return h.Sum()
+}

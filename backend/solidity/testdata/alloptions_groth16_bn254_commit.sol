@@ -15,6 +15,9 @@ import { B } from "b.sol";
 /// @notice See <https://2π.com/23/bn254-compression> for further explanation.
 contract Verifier is IVerifier {
 
+    /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+    bytes32 public constant VERIFIER_HASH = 0xc522491d3b8f0f65af346e5c062ad74d37eba1cd0bcc1447431f951234c06ad5;
+
     /// Some of the provided public input values are larger than the field modulus.
     /// @dev Public input elements are not automatically reduced, as this is can be
     /// a dangerous source of bugs.

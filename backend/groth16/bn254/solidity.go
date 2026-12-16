@@ -30,6 +30,11 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 /// MarshalSolidity(). A view function is provided to compress proofs.
 /// @notice See <https://2π.com/23/bn254-compression> for further explanation.
 contract Verifier{{ .Cfg.InterfaceDeclaration }} {
+    {{- if not .Cfg.OmitVerifierHash }}
+
+    /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+    bytes32 public constant VERIFIER_HASH = 0x{{ printf "%x" .VerifierHash }};
+    {{- end }}
 
     /// Some of the provided public input values are larger than the field modulus.
     /// @dev Public input elements are not automatically reduced, as this is can be
