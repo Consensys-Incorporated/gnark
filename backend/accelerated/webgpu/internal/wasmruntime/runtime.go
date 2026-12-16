@@ -131,7 +131,7 @@ func (r *runtime[PK, VK, Proof]) readConstraintSystem(args []js.Value) (js.Value
 }
 
 // readProvingKey(curve, bytes, format?) -> { handle }. format is "serialized"
-// (default), "dump" (Groth16 ReadDump) or "unsafe" (PLONK UnsafeReadFrom).
+// (default, ReadFrom), "dump" (ReadDump) or "unsafe" (UnsafeReadFrom).
 func (r *runtime[PK, VK, Proof]) readProvingKey(args []js.Value) (js.Value, error) {
 	curveID, data, err := curveAndBytes(args)
 	if err != nil {
