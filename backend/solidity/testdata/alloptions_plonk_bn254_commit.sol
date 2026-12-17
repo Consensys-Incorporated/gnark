@@ -76,7 +76,7 @@ contract PlonkVerifier is IVerifier {
   uint256 private constant VK_QCP_0_Y = 7404779352579801237048963160185768944358387475887269868967298118458617929138;
   
   
-  uint256 private constant VK_INDEX_COMMIT_API_0 = 3;
+  uint256 private constant VK_OMEGA_COMMIT_API_0 = 13274704216607947843011480449124596415239537050559949017414504948711435969894;
   uint256 private constant VK_NB_CUSTOM_GATES = 1;
 
   // ------------------------------------------------
@@ -147,8 +147,7 @@ contract PlonkVerifier is IVerifier {
   uint256 private constant STATE_ZETA_POWER_N_MINUS_ONE = 0x1c0;
   uint256 private constant STATE_GAMMA_KZG = 0x1e0;
   uint256 private constant STATE_SUCCESS = 0x200;
-  uint256 private constant STATE_CHECK_VAR = 0x220; // /!\ this slot is used for debugging only
-  uint256 private constant STATE_LAST_MEM = 0x240;
+  uint256 private constant STATE_LAST_MEM = 0x220;
 
   // -------- utils (for Fiat Shamir)
   uint256 private constant FS_ALPHA = 0x616C706861; // "alpha"
@@ -216,7 +215,7 @@ contract PlonkVerifier is IVerifier {
 
       // public inputs contribution
       let l_pi := sum_pi_wo_api_commit(public_inputs.offset, public_inputs.length, freeMem)
-      let l_pi_commit := sum_pi_commit(proof.offset, public_inputs.length, freeMem)
+      let l_pi_commit := sum_pi_commit(proof.offset, freeMem)
       l_pi := addmod(l_pi_commit, l_pi, R_MOD)
       mstore(add(mem, STATE_PI), l_pi)
 
@@ -246,7 +245,7 @@ contract PlonkVerifier is IVerifier {
         let ptError := mload(0x40)
         mstore(ptError, ERROR_STRING_ID) // selector for function Error(string)
         mstore(add(ptError, 0x4), 0x20)
-        mstore(add(ptError, 0x24), 0xc)
+        mstore(add(ptError, 0x24), 0xd)
         mstore(add(ptError, 0x44), "error mod exp")
         revert(ptError, 0x64)
       }
@@ -650,10 +649,9 @@ contract PlonkVerifier is IVerifier {
       
       /// Public inputs (the ones coming from the custom gate) contribution
       /// @param aproof pointer to the proof
-      /// @param nb_public_inputs number of public inputs
       /// @param mPtr pointer to free memory
       /// @return pi_commit custom gate public inputs contribution
-      function sum_pi_commit(aproof, nb_public_inputs, mPtr)->pi_commit {
+      function sum_pi_commit(aproof, mPtr)->pi_commit {
 
         let state := mload(0x40)
         let z := mload(add(state, STATE_ZETA))
@@ -665,7 +663,7 @@ contract PlonkVerifier is IVerifier {
        
         
         h_fr := hash_fr(calldataload(p), calldataload(add(p, 0x20)), mPtr)
-        ith_lagrange := compute_ith_lagrange_at_z(z, zpnmo, add(nb_public_inputs, VK_INDEX_COMMIT_API_0), mPtr)
+        ith_lagrange := compute_ith_lagrange_at_z(z, zpnmo, VK_OMEGA_COMMIT_API_0, mPtr)
         pi_commit := addmod(pi_commit, mulmod(h_fr, ith_lagrange, R_MOD), R_MOD)
         
         
@@ -674,17 +672,16 @@ contract PlonkVerifier is IVerifier {
 
       /// Computes L_i(zeta) =  ωⁱ/n * (ζⁿ-1)/(ζ-ωⁱ) where:
       /// @param z zeta
-      /// @param zpmno ζⁿ-1
-      /// @param i i-th lagrange
+      /// @param zpnmo ζⁿ-1
+      /// @param w precomputed ωⁱ
       /// @param mPtr free memory
       /// @return res = ωⁱ/n * (ζⁿ-1)/(ζ-ωⁱ) 
-      function compute_ith_lagrange_at_z(z, zpnmo, i, mPtr)->res {
+      function compute_ith_lagrange_at_z(z, zpnmo, w, mPtr)->res {
 
-        let w := pow(VK_OMEGA, i, mPtr) // w**i
-        i := addmod(z, sub(R_MOD, w), R_MOD) // z-w**i
+        let den := addmod(z, sub(R_MOD, w), R_MOD) // z-w**i
         w := mulmod(w, VK_INV_DOMAIN_SIZE, R_MOD) // w**i/n
-        i := pow(i, sub(R_MOD,2), mPtr) // (z-w**i)**-1
-        w := mulmod(w, i, R_MOD) // w**i/n*(z-w)**-1
+        den := pow(den, sub(R_MOD, 2), mPtr) // (z-w**i)**-1
+        w := mulmod(w, den, R_MOD) // w**i/n*(z-w)**-1
         res := mulmod(w, zpnmo, R_MOD)
       
       }

@@ -13,6 +13,17 @@ import (
 // ExportOption customizes a generated Solidity verifier.
 type ExportOption func(*ExportConfig) error
 
+const (
+	// DefaultPragmaVersion is the default Solidity pragma emitted when
+	// [WithPragmaVersion] is not passed.
+	DefaultPragmaVersion = "^0.8.0"
+
+	// DefaultBLS12381PragmaVersion is the default Solidity pragma for BLS12-381
+	// verifiers, which use the Cancun mcopy opcode (solc >= 0.8.25 defaults to
+	// Cancun; solc 0.8.24 requires --evm-version cancun) and EIP-2537 precompiles.
+	DefaultBLS12381PragmaVersion = "^0.8.25"
+)
+
 // ExportConfig is the configuration for Solidity export with the options applied.
 type ExportConfig struct {
 	PragmaVersion string
@@ -37,7 +48,7 @@ type ExportConfig struct {
 func NewExportConfig(opts ...ExportOption) (ExportConfig, error) {
 	config := ExportConfig{
 		// we set default pragma version to 0.8.0+ to avoid needing to sync Solidity CI all the time
-		PragmaVersion: "^0.8.0",
+		PragmaVersion: DefaultPragmaVersion,
 	}
 	for _, option := range opts {
 		if err := option(&config); err != nil {
@@ -48,6 +59,9 @@ func NewExportConfig(opts ...ExportOption) (ExportConfig, error) {
 }
 
 // WithPragmaVersion changes the pragma version used in the solidity verifier.
+// If not set, the default is [DefaultPragmaVersion] ("^0.8.0"), or
+// [DefaultBLS12381PragmaVersion] ("^0.8.25") for BLS12-381 verifiers (which
+// require solc >= 0.8.25, or >= 0.8.24 with --evm-version cancun, for mcopy).
 func WithPragmaVersion(version string) ExportOption {
 	return func(cfg *ExportConfig) error {
 		cfg.PragmaVersion = version

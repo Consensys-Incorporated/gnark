@@ -158,6 +158,7 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 //
 // See https://github.com/Consensys/gnark-tests for example usage.
 func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.ExportOption) error {
+	exportOpts = append([]solidity.ExportOption{solidity.WithPragmaVersion(solidity.DefaultBLS12381PragmaVersion)}, exportOpts...)
 	cfg, err := solidity.NewExportConfig(exportOpts...)
 	log := logger.Logger()
 	if err != nil {
