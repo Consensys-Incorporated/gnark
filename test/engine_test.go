@@ -51,6 +51,11 @@ func (circuit *hintCircuit) Define(api frontend.API) error {
 	api.AssertIsEqual(a3b, 1)
 	api.AssertIsEqual(a25b, 0)
 
+	// a hint does not constrain its inputs; check the inverses against A and B
+	// so that the circuit has no unconstrained wire
+	api.AssertIsEqual(api.Mul(circuit.A, aInvZero), 1)
+	api.AssertIsEqual(api.Mul(circuit.B, bInvZero), 0)
+
 	return nil
 }
 
@@ -110,6 +115,10 @@ type divUncheckedZeroCircuit struct {
 }
 
 func (c *divUncheckedZeroCircuit) Define(api frontend.API) error {
+	// not every case divides both inputs; bind them here so that the circuit
+	// has no unconstrained wire
+	api.AssertIsEqual(c.A, 0)
+	api.AssertIsEqual(c.B, 0)
 	var res frontend.Variable
 	switch c.Case {
 	case divUncheckedVarVar:
@@ -159,6 +168,9 @@ func (c *squareHintCircuit) Define(api frontend.API) error {
 		return err
 	}
 	api.AssertIsEqual(res[0], c.XSquare)
+	// X only goes to the hint, which the test replaces; bind it so that the
+	// circuit has no unconstrained wire
+	api.AssertIsDifferent(c.X, 0)
 	return nil
 }
 

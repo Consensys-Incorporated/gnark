@@ -419,14 +419,15 @@ func TestFp6MulBy023(t *testing.T) {
 }
 
 type e6Mul023By023Variants struct {
-	A E6 `gnark:",public"`
-	B E6 `gnark:",public"`
+	// coefficients 0 and 2 of the sparse operands
+	A0, A2 baseEl `gnark:",public"`
+	B0, B2 baseEl `gnark:",public"`
 }
 
 func (circuit *e6Mul023By023Variants) Define(api frontend.API) error {
 	e := NewExt6(api)
-	expected1 := e.mul023By023(&circuit.A.A0, &circuit.A.A2, &circuit.B.A0, &circuit.B.A2)
-	expected2 := e.mul023by023Direct(&circuit.A.A0, &circuit.A.A2, &circuit.B.A0, &circuit.B.A2)
+	expected1 := e.mul023By023(&circuit.A0, &circuit.A2, &circuit.B0, &circuit.B2)
+	expected2 := e.mul023by023Direct(&circuit.A0, &circuit.A2, &circuit.B0, &circuit.B2)
 	for i := range expected1 {
 		e.fp.AssertIsEqual(expected1[i], expected2[i])
 	}
@@ -441,9 +442,12 @@ func TestFp6Mul023By023Variants(t *testing.T) {
 	_, _ = a.SetRandom()
 	_, _ = b.SetRandom()
 
+	wa, wb := FromE6(&a), FromE6(&b)
 	witness := e6Mul023By023Variants{
-		A: FromE6(&a),
-		B: FromE6(&b),
+		A0: wa.A0,
+		A2: wa.A2,
+		B0: wb.A0,
+		B2: wb.A2,
 	}
 
 	err := test.IsSolved(&e6Mul023By023Variants{}, &witness, ecc.BN254.ScalarField())
@@ -452,13 +456,14 @@ func TestFp6Mul023By023Variants(t *testing.T) {
 
 type e6MulBy02345Variants struct {
 	A E6 `gnark:",public"`
-	B E6 `gnark:",public"`
+	// coefficients 0, 2, 3, 4 and 5 of the sparse operand
+	B [5]baseEl `gnark:",public"`
 }
 
 func (circuit *e6MulBy02345Variants) Define(api frontend.API) error {
 	e := NewExt6(api)
-	expected1 := e.mulBy02345(&circuit.A, [5]*baseEl{&circuit.B.A0, &circuit.B.A2, &circuit.B.A3, &circuit.B.A4, &circuit.B.A5})
-	expected2 := e.mulBy02345Direct(&circuit.A, [5]*baseEl{&circuit.B.A0, &circuit.B.A2, &circuit.B.A3, &circuit.B.A4, &circuit.B.A5})
+	expected1 := e.mulBy02345(&circuit.A, [5]*baseEl{&circuit.B[0], &circuit.B[1], &circuit.B[2], &circuit.B[3], &circuit.B[4]})
+	expected2 := e.mulBy02345Direct(&circuit.A, [5]*baseEl{&circuit.B[0], &circuit.B[1], &circuit.B[2], &circuit.B[3], &circuit.B[4]})
 	e.AssertIsEqual(expected1, expected2)
 	return nil
 }
@@ -471,9 +476,10 @@ func TestFp6MulBy02345Variants(t *testing.T) {
 	_, _ = a.SetRandom()
 	_, _ = b.SetRandom()
 
+	wb := FromE6(&b)
 	witness := e6MulBy02345Variants{
 		A: FromE6(&a),
-		B: FromE6(&b),
+		B: [5]baseEl{wb.A0, wb.A2, wb.A3, wb.A4, wb.A5},
 	}
 
 	err := test.IsSolved(&e6MulBy02345Variants{}, &witness, ecc.BN254.ScalarField())
@@ -482,7 +488,8 @@ func TestFp6MulBy02345Variants(t *testing.T) {
 
 type e6CycolotomicSquareKarabina12345Variants struct {
 	A E6 `gnark:",public"`
-	C E6 `gnark:",public"`
+	// coefficients 1, 2, 4 and 5 of the expected square, the ones compared
+	C1, C2, C4, C5 baseEl `gnark:",public"`
 }
 
 func (circuit *e6CycolotomicSquareKarabina12345Variants) Define(api frontend.API) error {
@@ -493,11 +500,10 @@ func (circuit *e6CycolotomicSquareKarabina12345Variants) Define(api frontend.API
 	dec1 := e.decompressKarabina12345(expected1)
 	dec2 := e.decompressKarabina12345Eval(expected2)
 	e.AssertIsEqual(dec1, dec2)
-	e.fp.AssertIsEqual(&dec1.A1, &circuit.C.A1)
-	e.fp.AssertIsEqual(&dec1.A2, &circuit.C.A2)
-	// e.fp.AssertIsEqual(&dec1.A3, &circuit.C.A3)
-	e.fp.AssertIsEqual(&dec1.A4, &circuit.C.A4)
-	e.fp.AssertIsEqual(&dec1.A5, &circuit.C.A5)
+	e.fp.AssertIsEqual(&dec1.A1, &circuit.C1)
+	e.fp.AssertIsEqual(&dec1.A2, &circuit.C2)
+	e.fp.AssertIsEqual(&dec1.A4, &circuit.C4)
+	e.fp.AssertIsEqual(&dec1.A5, &circuit.C5)
 
 	return nil
 }
@@ -510,9 +516,13 @@ func TestFp6CyclotomicSquareKarabina12345Variants(t *testing.T) {
 	_, _ = a.SetRandom()
 	c.CyclotomicSquare(&a)
 
+	wc := FromE6(&c)
 	witness := e6CycolotomicSquareKarabina12345Variants{
-		A: FromE6(&a),
-		C: FromE6(&c),
+		A:  FromE6(&a),
+		C1: wc.A1,
+		C2: wc.A2,
+		C4: wc.A4,
+		C5: wc.A5,
 	}
 
 	err := test.IsSolved(&e6CycolotomicSquareKarabina12345Variants{}, &witness, ecc.BN254.ScalarField())

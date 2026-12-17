@@ -173,6 +173,8 @@ func (c *twoSecretCommitmentsCircuit) Define(api frontend.API) error {
 	// constrain vars
 	api.AssertIsDifferent(commit1, 0)
 	api.AssertIsDifferent(commit2, 0)
+	api.AssertIsEqual(c.One, 1)
+	api.AssertIsEqual(c.Two, 2)
 	return nil
 }
 

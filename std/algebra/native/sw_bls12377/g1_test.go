@@ -618,7 +618,6 @@ func TestMultiScalarMul(t *testing.T) {
 
 type g1JointScalarMulEdgeCases struct {
 	A, B, Inf  G1Affine
-	C          G1Affine `gnark:",public"`
 	R, S, Zero frontend.Variable
 }
 
@@ -644,7 +643,7 @@ func TestJointScalarMulG1EdgeCases(t *testing.T) {
 	// sample random point
 	_a := randomPointG1()
 	_b := randomPointG1()
-	var a, b, c bls12377.G1Affine
+	var a, b bls12377.G1Affine
 	a.FromJacobian(&_a)
 	b.FromJacobian(&_b)
 
@@ -658,13 +657,6 @@ func TestJointScalarMulG1EdgeCases(t *testing.T) {
 	// assign the inputs
 	witness.A.Assign(&a)
 	witness.B.Assign(&b)
-	// compute the result
-	var br, bs big.Int
-	_a.ScalarMultiplication(&_a, r.BigInt(&br))
-	_b.ScalarMultiplication(&_b, s.BigInt(&bs))
-	_a.AddAssign(&_b)
-	c.FromJacobian(&_a)
-	witness.C.Assign(&c)
 
 	witness.Inf.X = 0
 	witness.Inf.Y = 0
@@ -793,6 +785,9 @@ func (c *MultiScalarMulFoldedEdgeCasesTest) Define(api frontend.API) error {
 	ss := make([]*emulated.Element[ScalarField], len(c.Scalars))
 	for i := range c.Scalars {
 		ss[i] = &c.Scalars[i]
+		// folding reads only the first scalar, and none for a single point;
+		// range check them all so that the circuit has no unconstrained wire
+		cr.fr.AssertIsInRange(ss[i])
 	}
 	res, err := cr.MultiScalarMul(ps, ss, algopts.WithFoldingScalarMul())
 	if err != nil {
@@ -880,6 +875,9 @@ func (c *MultiScalarMulFoldedTest) Define(api frontend.API) error {
 	ss := make([]*emulated.Element[ScalarField], len(c.Scalars))
 	for i := range c.Scalars {
 		ss[i] = &c.Scalars[i]
+		// folding reads only the first scalar, and none for a single point;
+		// range check them all so that the circuit has no unconstrained wire
+		cr.fr.AssertIsInRange(ss[i])
 	}
 	res, err := cr.MultiScalarMul(ps, ss, algopts.WithFoldingScalarMul())
 	if err != nil {

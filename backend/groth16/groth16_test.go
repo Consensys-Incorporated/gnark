@@ -166,6 +166,8 @@ func (c *commitmentCircuit) Define(api frontend.API) error {
 		return fmt.Errorf("commit: %w", err)
 	}
 	api.AssertIsEqual(cmt, "0xaabbcc")
+	// the commitment does not bind a secret that no constraint reads
+	api.AssertIsDifferent(c.X, 0)
 	return nil
 }
 
