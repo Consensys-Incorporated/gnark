@@ -174,7 +174,7 @@ func runPlonk(root string, curves []curveTestdata, logs, commitments []int) erro
 				if err := writeWriterTo(filepath.Join(base, "ccs.bin"), ccs); err != nil {
 					return err
 				}
-				if err := writeWriterTo(filepath.Join(base, "pk.bin"), pk); err != nil {
+				if err := writeDump(filepath.Join(base, "pk.dump"), pk); err != nil {
 					return err
 				}
 				if err := writeWriterTo(filepath.Join(base, "vk.bin"), vk); err != nil {

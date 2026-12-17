@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math/big"
+	"reflect"
 	"testing"
 
 	"github.com/consensys/gnark"
@@ -399,6 +400,43 @@ func TestIndependentCommitments(t *testing.T) {
 		proof, err := plonk.Prove(ccs, pk, witness)
 		assert.NoError(err)
 		assert.NoError(plonk.Verify(proof, vk, pubWitness), "proof %d", i)
+	}
+}
+
+func TestProvingKeyDump(t *testing.T) {
+	for _, curve := range getCurves() {
+		t.Run(curve.String(), func(t *testing.T) {
+			assert := require.New(t)
+			ccs, err := frontend.Compile(curve.ScalarField(), scs.NewBuilder, &independentCommitmentsCircuit{})
+			assert.NoError(err)
+			srs, srsLagrange, err := unsafekzg.NewSRS(ccs)
+			assert.NoError(err)
+			pk, vk, err := plonk.Setup(ccs, srs, srsLagrange)
+			assert.NoError(err)
+
+			var dump, serialized bytes.Buffer
+			assert.NoError(pk.WriteDump(&dump))
+			_, err = pk.WriteTo(&serialized)
+			assert.NoError(err)
+
+			// read twice into the same key, reading must not keep state from the previous read
+			pkDump := plonk.NewProvingKey(curve)
+			for i := range 2 {
+				assert.NoError(pkDump.ReadDump(bytes.NewReader(dump.Bytes())), "ReadDump #%d", i)
+			}
+			assert.True(reflect.DeepEqual(pk, pkDump), "dumped proving key doesn't match the original")
+
+			witness, err := frontend.NewWitness(independentCommitmentsAssignment(), curve.ScalarField())
+			assert.NoError(err)
+			pubWitness, err := witness.Public()
+			assert.NoError(err)
+			proof, err := plonk.Prove(ccs, pkDump, witness)
+			assert.NoError(err)
+			assert.NoError(plonk.Verify(proof, vk, pubWitness))
+
+			// the regular serialization is not a dump
+			assert.Error(plonk.NewProvingKey(curve).ReadDump(bytes.NewReader(serialized.Bytes())))
+		})
 	}
 }
 

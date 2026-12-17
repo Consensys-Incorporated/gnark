@@ -13,6 +13,7 @@ import (
 	"io"
 
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/kzg"
+	"github.com/consensys/gnark-crypto/utils/unsafe"
 )
 
 // WriteRawTo writes binary encoding of Proof to w without point compression
@@ -164,6 +165,54 @@ func (pk *ProvingKey) readFrom(r io.Reader, withSubgroupChecks bool) (int64, err
 	return n, err
 }
 
+// WriteDump behaves like WriteRawTo, except that the slices of points are "dumped" using gnark-crypto/utils/unsafe.
+// Output is only compatible with ReadDump, with the caveat that, not only the points are not checked for
+// correctness, but the raw bytes are platform dependent (endianness, etc.)
+func (pk *ProvingKey) WriteDump(w io.Writer) error {
+	// start by writing an unsafe marker to fail early.
+	if err := unsafe.WriteMarker(w); err != nil {
+		return err
+	}
+
+	// the verifying key is small, so we encode it without point compression.
+	if _, err := pk.Vk.writeTo(w, curve.RawEncoding()); err != nil {
+		return err
+	}
+
+	// dump slices of points
+	if err := unsafe.WriteSlice(w, pk.Kzg.G1); err != nil {
+		return err
+	}
+	return unsafe.WriteSlice(w, pk.KzgLagrange.G1)
+}
+
+// ReadDump reads a ProvingKey from a dump written by WriteDump.
+// This is platform dependent and very unsafe (no checks, no endianness translation, etc.):
+// use it only for trusted proving keys.
+func (pk *ProvingKey) ReadDump(r io.Reader) error {
+	// read the marker to fail early in case of malformed input
+	if err := unsafe.ReadMarker(r); err != nil {
+		return fmt.Errorf("read marker: %w", err)
+	}
+
+	pk.Vk = &VerifyingKey{}
+	if _, err := pk.Vk.readFrom(r, curve.NoSubgroupChecks()); err != nil {
+		return fmt.Errorf("read verifying key: %w", err)
+	}
+
+	// read slices of points
+	var err error
+	pk.Kzg.G1, _, err = unsafe.ReadSlice[[]curve.G1Affine](r)
+	if err != nil {
+		return fmt.Errorf("read Kzg.G1: %w", err)
+	}
+	pk.KzgLagrange.G1, _, err = unsafe.ReadSlice[[]curve.G1Affine](r)
+	if err != nil {
+		return fmt.Errorf("read KzgLagrange.G1: %w", err)
+	}
+	return nil
+}
+
 // WriteTo writes binary encoding of VerifyingKey to w
 func (vk *VerifyingKey) WriteTo(w io.Writer) (n int64, err error) {
 	return vk.writeTo(w)
@@ -227,7 +276,11 @@ func (vk *VerifyingKey) UnsafeReadFrom(r io.Reader) (int64, error) {
 //
 // An error is returned if the encoded version is not supported.
 func (vk *VerifyingKey) ReadFrom(r io.Reader) (int64, error) {
-	dec := curve.NewDecoder(r)
+	return vk.readFrom(r)
+}
+
+func (vk *VerifyingKey) readFrom(r io.Reader, options ...func(*curve.Decoder)) (int64, error) {
+	dec := curve.NewDecoder(r, options...)
 	var firstWord uint64
 	if err := dec.Decode(&firstWord); err != nil {
 		return dec.BytesRead(), err

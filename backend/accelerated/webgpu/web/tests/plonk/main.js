@@ -25,9 +25,8 @@ function chainStepsForTarget(sizeLog, commitments) {
 installProverPage({
   name: "PLONK",
   fixtureDir: "plonk",
-  provingKeyFile: "pk.bin",
-  // The proving key is trusted, so skip subgroup membership checks.
-  provingKeyFormat: "unsafe",
+  provingKeyFile: "pk.dump",
+  provingKeyFormat: "dump",
   prepareWithConstraintSystem: true,
   module: (curve) => curve.plonk,
   depthLabel: "chain_steps",
