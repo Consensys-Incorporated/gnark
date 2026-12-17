@@ -3,6 +3,7 @@ package test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/consensys/gnark-crypto/ecc"
 	fr_bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
@@ -13,10 +14,15 @@ import (
 	"github.com/consensys/gnark/test/solcheck"
 )
 
+type solidityVerifyingKey interface {
+	solidity.VerifyingKey
+	Hash() [32]byte
+}
+
 // solidityVerification checks that the exported solidity contract can verify the proof
 // and that the proof is valid.
 // It uses the test/solcheck package, see test.WithSolidity option.
-func (assert *Assert) solidityVerification(b backend.ID, c ecc.ID, vk solidity.VerifyingKey,
+func (assert *Assert) solidityVerification(b backend.ID, c ecc.ID, vk solidityVerifyingKey,
 	proof any,
 	validPublicWitness witness.Witness,
 	opts []solidity.ExportOption,
@@ -49,6 +55,16 @@ func (assert *Assert) solidityVerification(b backend.ID, c ecc.ID, vk solidity.V
 	fSolidity, err := os.Create(filepath.Join(tmpDir, "gnark_verifier.sol"))
 	assert.NoError(err)
 
+	// Inspect the resolved options once: some of them consume readers. Only
+	// verify VERIFIER_HASH when gnark's built-in getter is enabled.
+	var expectedHash *[32]byte
+	opts = append(slices.Clip(opts), func(cfg *solidity.ExportConfig) error {
+		if cfg.IncludeVerifierHash {
+			digest := vk.Hash()
+			expectedHash = &digest
+		}
+		return nil
+	})
 	err = vk.ExportSolidity(fSolidity, opts...)
 	assert.NoError(err)
 
@@ -79,6 +95,7 @@ func (assert *Assert) solidityVerification(b backend.ID, c ecc.ID, vk solidity.V
 		Curve:        c,
 		Proof:        _proof.MarshalSolidity(),
 		PublicInputs: bPublicWitness,
+		VerifierHash: expectedHash,
 		// len(vk.K) - 1 == len(publicWitness) + len(commitments)
 		NbCommitments: vk.NbPublicWitness() - nbPubWit,
 	})

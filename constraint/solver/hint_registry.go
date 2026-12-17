@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"reflect"
 	"sync"
 
 	"github.com/consensys/gnark/internal/hints"
@@ -25,10 +26,15 @@ func RegisterHint(hintFns ...Hint) {
 	defer registryM.Unlock()
 	for _, hintFn := range hintFns {
 		key := GetHintID(hintFn)
-		name := GetHintName(hintFn)
-		if _, ok := registry[key]; ok {
-			log := logger.Logger()
-			log.Debug().Str("name", name).Msg("function registered multiple times")
+		if existing, ok := registry[key]; ok {
+			if reflect.ValueOf(existing).Pointer() != reflect.ValueOf(hintFn).Pointer() {
+				log := logger.Logger()
+				log.Warn().
+					Uint32("hintID", uint32(key)).
+					Str("existing", GetHintName(existing)).
+					Str("name", GetHintName(hintFn)).
+					Msg("hint ID collision: different function already registered")
+			}
 			continue
 		}
 		registry[key] = hintFn

@@ -27,6 +27,12 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 {{- end }}
 
 contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
+  {{- if .Cfg.IncludeVerifierHash }}
+
+  /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+  /// @dev Identifies the verifying key only, not verifier bytecode or export options.
+  bytes32 public constant VERIFIER_HASH = 0x{{ printf "%x" .VerifierHash }};
+  {{- end }}
 
   uint256 private constant R_MOD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
   uint256 private constant R_MOD_MINUS_ONE = 21888242871839275222246405745257275088548364400416034343698204186575808495616;
@@ -1227,7 +1233,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         s2 := mload(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0))
         s2 := sub(R_MOD, s2)
         s1 := addmod(s1, s2, R_MOD)
-        s1 := sub(R_MOD, s1)
+        s1 := mod(sub(R_MOD, s1), R_MOD)
 
         mstore(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA), s1)
       }

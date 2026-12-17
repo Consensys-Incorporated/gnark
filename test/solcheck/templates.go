@@ -47,6 +47,13 @@ func main() {
 	fmt.Printf("gas used: deploy=%d\n", receipt.GasUsed)
 	verifier := New{{ .Contract }}()
 	instance := verifier.Instance(client, addr)
+{{- with .VerifierHash }}
+	got, err := bind.Call(instance, nil, verifier.PackVERIFIERHASH(), verifier.UnpackVERIFIERHASH)
+	checkErr(err, "calling VERIFIER_HASH")
+	if want := common.HexToHash("{{ . }}"); got != want {
+		panic(fmt.Sprintf("VERIFIER_HASH: got %x, want %x", got, want))
+	}
+{{- end }}
 
 	proofBytes, err := hex.DecodeString(proofHex)
 	checkErr(err, "decode proof hex")

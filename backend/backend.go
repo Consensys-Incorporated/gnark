@@ -93,6 +93,9 @@ func WithSolverOptions(solverOpts ...solver.Option) ProverOption {
 // bytes to field. If not set then the default hash function based on RFC 9380
 // is used. Used mainly for compatibility between different systems and
 // efficient recursion.
+//
+// The passed [hash.Hash] instance is mutated during proving, so the returned
+// option must not be shared across concurrent calls.
 func WithProverHashToFieldFunction(hFunc hash.Hash) ProverOption {
 	return func(cfg *ProverConfig) error {
 		cfg.HashToFieldFn = hFunc
@@ -104,6 +107,9 @@ func WithProverHashToFieldFunction(hFunc hash.Hash) ProverOption {
 // non-interactive challenges in Fiat-Shamir heuristic. If not set then by
 // default SHA2-256 is used. Used mainly for compatibility between different
 // systems and efficient recursion.
+//
+// The passed [hash.Hash] instance is mutated during proving, so the returned
+// option must not be shared across concurrent calls.
 func WithProverChallengeHashFunction(hFunc hash.Hash) ProverOption {
 	return func(pc *ProverConfig) error {
 		pc.ChallengeHash = hFunc
@@ -115,6 +121,9 @@ func WithProverChallengeHashFunction(hFunc hash.Hash) ProverOption {
 // the challenge when folding the KZG opening proofs. If not set then by default
 // SHA2-256 is used. Used mainly for compatibility between different systems and
 // efficient recursion.
+//
+// The passed [hash.Hash] instance is mutated during proving, so the returned
+// option must not be shared across concurrent calls.
 func WithProverKZGFoldingHashFunction(hFunc hash.Hash) ProverOption {
 	return func(pc *ProverConfig) error {
 		pc.KZGFoldingHash = hFunc
@@ -180,6 +189,9 @@ func NewVerifierConfig(opts ...VerifierOption) (VerifierConfig, error) {
 // bytes to field. If not set then the default hash function based on RFC 9380
 // is used. Used mainly for compatibility between different systems and
 // efficient recursion.
+//
+// The passed [hash.Hash] instance is mutated during verification, so the
+// returned option must not be shared across concurrent calls.
 func WithVerifierHashToFieldFunction(hFunc hash.Hash) VerifierOption {
 	return func(cfg *VerifierConfig) error {
 		cfg.HashToFieldFn = hFunc
@@ -191,6 +203,9 @@ func WithVerifierHashToFieldFunction(hFunc hash.Hash) VerifierOption {
 // non-interactive challenges in Fiat-Shamir heuristic. If not set then by
 // default SHA2-256 is used. Used mainly for compatibility between different
 // systems and efficient recursion.
+//
+// The passed [hash.Hash] instance is mutated during verification, so the
+// returned option must not be shared across concurrent calls.
 func WithVerifierChallengeHashFunction(hFunc hash.Hash) VerifierOption {
 	return func(pc *VerifierConfig) error {
 		pc.ChallengeHash = hFunc
@@ -202,6 +217,9 @@ func WithVerifierChallengeHashFunction(hFunc hash.Hash) VerifierOption {
 // the challenge when folding the KZG opening proofs. If not set then by default
 // SHA2-256 is used. Used mainly for compatibility between different systems and
 // efficient recursion.
+//
+// The passed [hash.Hash] instance is mutated during verification, so the
+// returned option must not be shared across concurrent calls.
 func WithVerifierKZGFoldingHashFunction(hFunc hash.Hash) VerifierOption {
 	return func(pc *VerifierConfig) error {
 		pc.KZGFoldingHash = hFunc

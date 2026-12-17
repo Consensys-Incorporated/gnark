@@ -1002,7 +1002,7 @@ contract PlonkVerifier {
         s2 := mload(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0))
         s2 := sub(R_MOD, s2)
         s1 := addmod(s1, s2, R_MOD)
-        s1 := sub(R_MOD, s1)
+        s1 := mod(sub(R_MOD, s1), R_MOD)
 
         mstore(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA), s1)
       }

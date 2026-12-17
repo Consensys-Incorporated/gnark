@@ -23,6 +23,10 @@ import { B } from "b.sol";
 
 contract PlonkVerifier is IVerifier {
 
+  /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+  /// @dev Identifies the verifying key only, not verifier bytecode or export options.
+  bytes32 public constant VERIFIER_HASH = 0x55c82689287380634c685619a7b46e89866576d55c2ff1e3d92aa2960d51f795;
+
   uint256 private constant R_MOD = 52435875175126190479447740508185965837690552500527637822603658699938581184513;
   uint256 private constant R_MOD_MINUS_ONE = 52435875175126190479447740508185965837690552500527637822603658699938581184512;
   // Pair the positive folded opening proof with the negation of the second SRS point.
@@ -439,9 +443,9 @@ contract PlonkVerifier is IVerifier {
         // 32-byte mstore writes overlap at 48-byte boundaries, so we write:
         //   Pass 1: X_hi, Y_hi, X_lo per point (Y_hi before X_lo so X_lo overwrites Y_hi's padding)
         //   Pass 2: Y_lo per point (deferred because each point's X_hi zeros the previous Y_lo tail)
-        // Finally, "gamma" label and infinity flag fixups.
+        // Identity VK points emit 0x40<<120 as X_hi directly (matching Marshal()).
 
-        // --- Pass 1: X_hi, Y_hi, X_lo per point ---
+        // --- Pass 1: X_hi, Y_hi per point ---
         
         mstore(add(mPtr, 0x10), VK_S1_COM_X_hi) 
         mstore(add(mPtr, 0x40), VK_S1_COM_Y_hi) 
@@ -457,7 +461,7 @@ contract PlonkVerifier is IVerifier {
         mstore(add(mPtr, 0x220), VK_QM_COM_Y_hi) 
         mstore(add(mPtr, 0x250), VK_QO_COM_X_hi) 
         mstore(add(mPtr, 0x280), VK_QO_COM_Y_hi) 
-        mstore(add(mPtr, 0x2b0), VK_QK_COM_X_hi) 
+        mstore(add(mPtr, 0x2b0), 0x40000000000000000000000000000000) 
         mstore(add(mPtr, 0x2e0), VK_QK_COM_Y_hi) 
         
         mstore(mPtr, FS_GAMMA) // "gamma"
@@ -479,11 +483,6 @@ contract PlonkVerifier is IVerifier {
         mstore(add(mPtr, 0x2d0), VK_QK_COM_X_lo) 
         mstore(add(mPtr, 0x300), VK_QK_COM_Y_lo) 
         
-
-        // --- Infinity flag fixups ---
-        // Marshal() sets 0x40 in the first byte of X for identity points.
-        // The VK constants use raw coordinates (0 for infinity), so we patch here.
-        mstore8(add(mPtr, 0x2c0), 0x40)
 
         // public inputs
         let _mPtr := add(mPtr, 0x320)
@@ -697,12 +696,12 @@ contract PlonkVerifier is IVerifier {
         // Note: adding the other point ζω is not needed, as ω is known beforehand.
         
         mcopy(mPtr, add(state, STATE_FOLDED_DIGESTS), 0x80)
-        calldatacopy(add(mPtr, 0x60), add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X), 0x60)
-        calldatacopy(add(mPtr, 0xc0), add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X), 0x60)
-        calldatacopy(add(mPtr, 0x120), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X), 0x60)
-        mstore(add(mPtr, 0x180), mload(add(state, STATE_ZETA)))
-        mstore(add(mPtr, 0x1a0), mload(add(state, STATE_GAMMA_KZG)))
-        let random := staticcall(gas(), SHA2, mPtr, 448, mPtr, 0x20)
+        calldatacopy(add(mPtr, 0x80), add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X), 0x60)
+        calldatacopy(add(mPtr, 0xe0), add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X), 0x60)
+        calldatacopy(add(mPtr, 0x140), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X), 0x60)
+        mstore(add(mPtr, 0x1a0), mload(add(state, STATE_ZETA)))
+        mstore(add(mPtr, 0x1c0), mload(add(state, STATE_GAMMA_KZG)))
+        let random := staticcall(gas(), SHA2, mPtr, 480, mPtr, 0x20)
         if iszero(random){
           error_random_generation()
         }
@@ -724,10 +723,12 @@ contract PlonkVerifier is IVerifier {
         mstore(add(folded_digests, 0x2e0), mulmod(random, zeta_omega, R_MOD))
         add_msm(folded_digests, 0x280, folded_digests)
 
-        // Both openings passed the preceding subgroup-checking MSM.
+        // Both openings passed the preceding subgroup-checking MSM; add_msm only
+        // overwrote [folded_digests .. +0x100), so reuse their decoded slots via
+        // overlap-safe mcopy.
         let folded_quotients := add(mPtr, 0x180)
-        store_point_calldata(folded_quotients, add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X))
-        store_point_calldata(add(folded_quotients, 0x80), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X))
+        mcopy(folded_quotients, add(folded_digests, 0x1c0), 0x80)
+        mcopy(add(folded_quotients, 0x80), add(folded_digests, 0x260), 0x80)
         mstore(add(folded_quotients, 0x100), random)
         add_msm(folded_quotients, 0xa0, folded_quotients)
       
@@ -824,6 +825,11 @@ contract PlonkVerifier is IVerifier {
         mstore(add(mPtr, 0x20), mload(add(state, STATE_ZETA)))
         mcopy(add(mPtr, 0x40), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x10)), 0x30)
         mcopy(add(mPtr, 0x70), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x50)), 0x30)
+        // Restore canonical 0x40 infinity flag for the computed linearized digest.
+        let lin := add(state, STATE_LINEARISED_POLYNOMIAL)
+        if iszero(or(or(mload(lin), mload(add(lin, 0x20))), or(mload(add(lin, 0x40)), mload(add(lin, 0x60))))) {
+          mstore8(add(mPtr, 0x40), 0x40)
+        }
         calldatacopy(add(mPtr, 0xa0), add(aproof, PROOF_L_COM_X), 0x120)
         
         
@@ -947,16 +953,26 @@ contract PlonkVerifier is IVerifier {
         if iszero(and(ok, eq(returndatasize(), 0x80))) { error_ec_op() }
       }
 
-      /// @notice stores a point at dst, from src. The point in src is stored
-      /// as [x || y] where x and y are on 0x30 bytes, and in dst the point is stored
-      /// as [x || y] where x and y are on 0x40 bytes, the top 0x10 bytes being 0.
+      /// @notice decodes a canonical 96-byte uncompressed G1 point from calldata
+      /// into a 128-byte EIP-2537 slot at dst. Translates exact gnark infinity
+      /// (0x40 || 0^95) to EIP-2537 all-zeros and rejects unflagged all-zeros.
       /// @param dst destination pointer storing the new point
       /// @param src source pointer (calldata)
       function store_point_calldata(dst, src) {
-        mstore(dst, 0x00)
-        calldatacopy(add(dst, 0x10), src, 0x30)
-        mstore(add(dst, 0x40), 0x00)
-        calldatacopy(add(dst, 0x50), add(src, 0x30), 0x30)
+        let w0 := calldataload(src)
+        let w1 := calldataload(add(src, 0x20))
+        let w2 := calldataload(add(src, 0x40))
+        let rest := or(w1, w2)
+        if iszero(or(w0, rest)) {
+          error_ec_op()
+        }
+        if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
+          w0 := 0
+        }
+        mstore(dst, shr(128, w0))
+        mstore(add(dst, 0x20), or(shl(128, w0), shr(128, w1)))
+        mstore(add(dst, 0x40), shr(128, shl(128, w1)))
+        mstore(add(dst, 0x60), w2)
       }
       
       /// @param dst destination pointer storing the new point
@@ -1020,7 +1036,7 @@ contract PlonkVerifier is IVerifier {
         s2 := mload(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0))
         s2 := sub(R_MOD, s2)
         s1 := addmod(s1, s2, R_MOD)
-        s1 := sub(R_MOD, s1)
+        s1 := mod(sub(R_MOD, s1), R_MOD)
 
         mstore(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA), s1)
       }

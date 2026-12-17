@@ -30,6 +30,12 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 /// MarshalSolidity(). A view function is provided to compress proofs.
 /// @notice See <https://2π.com/23/bn254-compression> for further explanation.
 contract Verifier{{ .Cfg.InterfaceDeclaration }} {
+    {{- if .Cfg.IncludeVerifierHash }}
+
+    /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+    /// @dev Identifies the verifying key only, not verifier bytecode or export options (e.g. hash-to-field).
+    bytes32 public constant VERIFIER_HASH = 0x{{ printf "%x" .VerifierHash }};
+    {{- end }}
     {{- if gt $numPublic 0 }}
 
     /// Some of the provided public input values are larger than the field modulus.
@@ -87,22 +93,25 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     uint256 constant ALPHA_Y = {{ (fpstr .Vk.G1.Alpha.Y) }};
 
     // Groth16 beta point in G2 in powers of i
-    uint256 constant BETA_NEG_X_0 = {{ (fpstr .Vk.G2.Beta.X.A0) }};
-    uint256 constant BETA_NEG_X_1 = {{ (fpstr .Vk.G2.Beta.X.A1) }};
-    uint256 constant BETA_NEG_Y_0 = {{ (fpstr .Vk.G2.Beta.Y.A0) }};
-    uint256 constant BETA_NEG_Y_1 = {{ (fpstr .Vk.G2.Beta.Y.A1) }};
+    {{- $betaNeg := negG2 .Vk.G2.Beta }}
+    uint256 constant BETA_NEG_X_0 = {{ (fpstr $betaNeg.X.A0) }};
+    uint256 constant BETA_NEG_X_1 = {{ (fpstr $betaNeg.X.A1) }};
+    uint256 constant BETA_NEG_Y_0 = {{ (fpstr $betaNeg.Y.A0) }};
+    uint256 constant BETA_NEG_Y_1 = {{ (fpstr $betaNeg.Y.A1) }};
 
     // Groth16 gamma point in G2 in powers of i
-    uint256 constant GAMMA_NEG_X_0 = {{ (fpstr .Vk.G2.Gamma.X.A0) }};
-    uint256 constant GAMMA_NEG_X_1 = {{ (fpstr .Vk.G2.Gamma.X.A1) }};
-    uint256 constant GAMMA_NEG_Y_0 = {{ (fpstr .Vk.G2.Gamma.Y.A0) }};
-    uint256 constant GAMMA_NEG_Y_1 = {{ (fpstr .Vk.G2.Gamma.Y.A1) }};
+    {{- $gammaNeg := negG2 .Vk.G2.Gamma }}
+    uint256 constant GAMMA_NEG_X_0 = {{ (fpstr $gammaNeg.X.A0) }};
+    uint256 constant GAMMA_NEG_X_1 = {{ (fpstr $gammaNeg.X.A1) }};
+    uint256 constant GAMMA_NEG_Y_0 = {{ (fpstr $gammaNeg.Y.A0) }};
+    uint256 constant GAMMA_NEG_Y_1 = {{ (fpstr $gammaNeg.Y.A1) }};
 
     // Groth16 delta point in G2 in powers of i
-    uint256 constant DELTA_NEG_X_0 = {{ (fpstr .Vk.G2.Delta.X.A0) }};
-    uint256 constant DELTA_NEG_X_1 = {{ (fpstr .Vk.G2.Delta.X.A1) }};
-    uint256 constant DELTA_NEG_Y_0 = {{ (fpstr .Vk.G2.Delta.Y.A0) }};
-    uint256 constant DELTA_NEG_Y_1 = {{ (fpstr .Vk.G2.Delta.Y.A1) }};
+    {{- $deltaNeg := negG2 .Vk.G2.Delta }}
+    uint256 constant DELTA_NEG_X_0 = {{ (fpstr $deltaNeg.X.A0) }};
+    uint256 constant DELTA_NEG_X_1 = {{ (fpstr $deltaNeg.X.A1) }};
+    uint256 constant DELTA_NEG_Y_0 = {{ (fpstr $deltaNeg.Y.A0) }};
+    uint256 constant DELTA_NEG_Y_1 = {{ (fpstr $deltaNeg.Y.A1) }};
 
     {{- if gt $numCommitments 0 }}
     // Pedersen G point in G2 in powers of i
