@@ -446,9 +446,9 @@ contract PlonkVerifier {
         // 32-byte mstore writes overlap at 48-byte boundaries, so we write:
         //   Pass 1: X_hi, Y_hi, X_lo per point (Y_hi before X_lo so X_lo overwrites Y_hi's padding)
         //   Pass 2: Y_lo per point (deferred because each point's X_hi zeros the previous Y_lo tail)
-        // Finally, "gamma" label and infinity flag fixups.
+        // Identity VK points emit 0x40<<120 as X_hi directly (matching Marshal()).
 
-        // --- Pass 1: X_hi, Y_hi, X_lo per point ---
+        // --- Pass 1: X_hi, Y_hi per point ---
         
         mstore(add(mPtr, 0x10), VK_S1_COM_X_hi) 
         mstore(add(mPtr, 0x40), VK_S1_COM_Y_hi) 
@@ -994,7 +994,7 @@ contract PlonkVerifier {
         mstore(add(mPtr, 0x20), mload(add(state, STATE_ZETA)))
         mcopy(add(mPtr, 0x40), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x10)), 0x30)
         mcopy(add(mPtr, 0x70), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x50)), 0x30)
-        // Restore canonical 0x40 infinity flag for the computed linearized digest and VK points.
+        // Restore canonical 0x40 infinity flag for the computed linearized digest.
         let lin := add(state, STATE_LINEARISED_POLYNOMIAL)
         if iszero(or(or(mload(lin), mload(add(lin, 0x20))), or(mload(add(lin, 0x40)), mload(add(lin, 0x60))))) {
           mstore8(add(mPtr, 0x40), 0x40)
