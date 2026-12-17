@@ -471,13 +471,13 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 		return err
 	}
 
+	{{- if eq .Curve "BLS12-381" }}
+	exportOpts = append([]solidity.ExportOption{solidity.WithPragmaVersion(solidity.DefaultBLS12381PragmaVersion)}, exportOpts...)
+	{{- end }}
 	cfg, err := solidity.NewExportConfig(exportOpts...)
 	if err != nil {
 		return err
 	}
-	{{- if eq .Curve "BLS12-381" }}
-	cfg.SetDefaultPragmaVersion(solidity.DefaultBLS12381PragmaVersion)
-	{{- end }}
 	if cfg.HashToFieldFn != nil {
 		return fmt.Errorf("setting hash to field function is not supported for PLONK Solidity export. Hash function is hardcoded to RFC9380")
 	}

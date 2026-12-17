@@ -145,14 +145,14 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 //
 // See https://github.com/Consensys/gnark-tests for example usage.
 func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.ExportOption) error {
+	{{- if eq .Curve "BLS12-381" }}
+	exportOpts = append([]solidity.ExportOption{solidity.WithPragmaVersion(solidity.DefaultBLS12381PragmaVersion)}, exportOpts...)
+	{{- end }}
 	cfg, err := solidity.NewExportConfig(exportOpts...)
 	log := logger.Logger()
 	if err != nil {
 		return err
 	}
-	{{- if eq .Curve "BLS12-381" }}
-	cfg.SetDefaultPragmaVersion(solidity.DefaultBLS12381PragmaVersion)
-	{{- end }}
 	// The generated contract only embeds CommitmentKeys[0] and only pairs
 	// commitments[0], while the decompression loop and the public input MSM
 	// consume all the commitments. For more than one commitment the contract is

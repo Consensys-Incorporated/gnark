@@ -110,6 +110,16 @@ func TestSolidityDefaultPragmaVersion(t *testing.T) {
 			require.NoError(t, vk.ExportSolidity(&customBuf, solidity.WithPragmaVersion("^0.8.28")))
 			require.Contains(t, customBuf.String(), "pragma solidity ^0.8.28;")
 			require.NotContains(t, customBuf.String(), "pragma solidity "+wantDefault+";")
+
+			// A custom ExportOption setting PragmaVersion directly must also win over curve defaults.
+			var directBuf bytes.Buffer
+			directOpt := func(cfg *solidity.ExportConfig) error {
+				cfg.PragmaVersion = "0.8.30"
+				return nil
+			}
+			require.NoError(t, vk.ExportSolidity(&directBuf, directOpt))
+			require.Contains(t, directBuf.String(), "pragma solidity 0.8.30;")
+			require.NotContains(t, directBuf.String(), "pragma solidity "+wantDefault+";")
 		})
 	}
 

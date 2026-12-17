@@ -29,7 +29,6 @@ const (
 // ExportConfig is the configuration for the prover with the options applied.
 type ExportConfig struct {
 	PragmaVersion string
-	pragmaSet     bool
 	HashToFieldFn hash.Hash
 	// Imports contains additional import statements to include in the generated contract.
 	// Each key is an import statement (without semicolon), sorted by key for deterministic output.
@@ -42,14 +41,6 @@ type ExportConfig struct {
 	Constructor string
 	// Functions contains additional functions to include in the contract.
 	Functions string
-}
-
-// SetDefaultPragmaVersion sets PragmaVersion if the caller did not explicitly
-// configure one via [WithPragmaVersion].
-func (cfg *ExportConfig) SetDefaultPragmaVersion(version string) {
-	if !cfg.pragmaSet {
-		cfg.PragmaVersion = version
-	}
 }
 
 // NewExportConfig returns a default ExportConfig with given export options opts
@@ -74,7 +65,6 @@ func NewExportConfig(opts ...ExportOption) (ExportConfig, error) {
 func WithPragmaVersion(version string) ExportOption {
 	return func(cfg *ExportConfig) error {
 		cfg.PragmaVersion = version
-		cfg.pragmaSet = true
 		return nil
 	}
 }
