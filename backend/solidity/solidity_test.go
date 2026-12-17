@@ -80,24 +80,31 @@ func (c *zeroPublicCommitCircuit) Define(api frontend.API) error {
 }
 
 func TestGroth16ZeroPublicInputs(t *testing.T) {
-	t.Run("no-commitment", func(t *testing.T) {
-		circuit := &squareCircuit{}
-		assignment := &squareCircuit{Root: 3}
-		test.NewAssert(t).CheckCircuit(circuit,
-			test.WithCurves(ecc.BN254, ecc.BLS12_381),
-			test.WithBackends(backend.GROTH16),
-			test.WithValidAssignment(assignment),
-		)
-	})
-	t.Run("single-commitment", func(t *testing.T) {
-		circuit := &zeroPublicCommitCircuit{}
-		assignment := &zeroPublicCommitCircuit{A: 2, B: 3}
-		test.NewAssert(t).CheckCircuit(circuit,
-			test.WithCurves(ecc.BN254, ecc.BLS12_381),
-			test.WithBackends(backend.GROTH16),
-			test.WithValidAssignment(assignment),
-		)
-	})
+	tests := []struct {
+		name       string
+		circuit    frontend.Circuit
+		assignment frontend.Circuit
+	}{
+		{
+			name:       "no-commitment",
+			circuit:    &squareCircuit{},
+			assignment: &squareCircuit{Root: 3},
+		},
+		{
+			name:       "single-commitment",
+			circuit:    &zeroPublicCommitCircuit{},
+			assignment: &zeroPublicCommitCircuit{A: 2, B: 3},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			test.NewAssert(t).CheckCircuit(tc.circuit,
+				test.WithCurves(ecc.BN254, ecc.BLS12_381),
+				test.WithBackends(backend.GROTH16),
+				test.WithValidAssignment(tc.assignment),
+			)
+		})
+	}
 }
 
 type commitCircuit struct {
