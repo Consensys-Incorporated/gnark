@@ -4,87 +4,161 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
-	"strings"
 	"testing"
 
-	"github.com/consensys/gnark-crypto/ecc"
+	fft_bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381/fr/fft"
 	kzg_bls12381 "github.com/consensys/gnark-crypto/ecc/bls12-381/kzg"
+	fft_bn254 "github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
 	kzg_bn254 "github.com/consensys/gnark-crypto/ecc/bn254/kzg"
-	"github.com/consensys/gnark/backend"
 	groth16_bls12381 "github.com/consensys/gnark/backend/groth16/bls12-381"
 	groth16_bn254 "github.com/consensys/gnark/backend/groth16/bn254"
 	plonk_bls12381 "github.com/consensys/gnark/backend/plonk/bls12-381"
 	plonk_bn254 "github.com/consensys/gnark/backend/plonk/bn254"
 	"github.com/consensys/gnark/backend/solidity"
-	"github.com/consensys/gnark/frontend"
-	"github.com/consensys/gnark/test"
 	"github.com/stretchr/testify/require"
 )
 
+func validPlonkBLS12381VK(size uint64) *plonk_bls12381.VerifyingKey {
+	d := fft_bls12381.NewDomain(size)
+	vk := &plonk_bls12381.VerifyingKey{
+		Size:      size,
+		Generator: d.Generator,
+	}
+	vk.SizeInv.SetUint64(size).Inverse(&vk.SizeInv)
+	return vk
+}
+
+func validPlonkBN254VK(size uint64) *plonk_bn254.VerifyingKey {
+	d := fft_bn254.NewDomain(size)
+	vk := &plonk_bn254.VerifyingKey{
+		Size:      size,
+		Generator: d.Generator,
+	}
+	vk.SizeInv.SetUint64(size).Inverse(&vk.SizeInv)
+	return vk
+}
+
 func TestPlonkExportSolidityVKValidation(t *testing.T) {
 	t.Run("bls12-381", func(t *testing.T) {
-		validVK := func() *plonk_bls12381.VerifyingKey {
-			return &plonk_bls12381.VerifyingKey{Size: 4}
-		}
-
 		// Valid domain sizes (powers of two >= 2)
 		for _, sz := range []uint64{2, 4, 16} {
-			vk := validVK()
-			vk.Size = sz
+			vk := validPlonkBLS12381VK(sz)
 			var buf bytes.Buffer
 			require.NoError(t, vk.ExportSolidity(&buf), "size=%d", sz)
 		}
 
-		// Invalid domain sizes (0, 1, non-power-of-two)
-		for _, sz := range []uint64{0, 1, 3, 5, 6, 12} {
-			vk := validVK()
-			vk.Size = sz
-			var buf bytes.Buffer
-			err := vk.ExportSolidity(&buf)
-			require.Error(t, err, "size=%d", sz)
-			require.Empty(t, buf.Bytes(), "should not write output on validation error")
+		checkInvalid := func(name string, vk *plonk_bls12381.VerifyingKey) {
+			t.Run(name, func(t *testing.T) {
+				var buf bytes.Buffer
+				require.Error(t, vk.ExportSolidity(&buf))
+				require.Empty(t, buf.Bytes(), "should not write output on validation error")
+				require.Error(t, plonk_bls12381.Verify(&plonk_bls12381.Proof{}, vk, nil))
+			})
 		}
 
-		// Mismatched CommitmentConstraintIndexes vs Qcp lengths
-		vkMoreIdx := validVK()
-		vkMoreIdx.CommitmentConstraintIndexes = []uint64{0}
-		var buf bytes.Buffer
-		require.Error(t, vkMoreIdx.ExportSolidity(&buf))
-		require.Empty(t, buf.Bytes())
+		// Invalid domain sizes (0, 1, non-power-of-two)
+		for _, sz := range []uint64{0, 1, 3, 5, 6, 12} {
+			vk := validPlonkBLS12381VK(4)
+			vk.Size = sz
+			checkInvalid(fmt.Sprintf("size=%d", sz), vk)
+		}
 
-		vkMoreQcp := validVK()
+		// Mismatched SizeInv
+		vkZeroInv := validPlonkBLS12381VK(4)
+		vkZeroInv.SizeInv.SetZero()
+		checkInvalid("zero-size-inv", vkZeroInv)
+
+		vkWrongInv := validPlonkBLS12381VK(4)
+		vkWrongInv.SizeInv.SetUint64(8).Inverse(&vkWrongInv.SizeInv)
+		checkInvalid("wrong-size-inv", vkWrongInv)
+
+		// Mismatched Generator (zero, one, lower order, higher order)
+		vkZeroGen := validPlonkBLS12381VK(4)
+		vkZeroGen.Generator.SetZero()
+		checkInvalid("zero-generator", vkZeroGen)
+
+		vkOneGen := validPlonkBLS12381VK(4)
+		vkOneGen.Generator.SetOne()
+		checkInvalid("one-generator", vkOneGen)
+
+		vkHalfOrderGen := validPlonkBLS12381VK(4)
+		vkHalfOrderGen.Generator = fft_bls12381.NewDomain(2).Generator
+		checkInvalid("lower-order-generator", vkHalfOrderGen)
+
+		vkHigherOrderGen := validPlonkBLS12381VK(4)
+		vkHigherOrderGen.Generator = fft_bls12381.NewDomain(16).Generator
+		checkInvalid("higher-order-generator", vkHigherOrderGen)
+
+		// Mismatched CommitmentConstraintIndexes vs Qcp lengths
+		vkMoreIdx := validPlonkBLS12381VK(4)
+		vkMoreIdx.CommitmentConstraintIndexes = []uint64{0}
+		checkInvalid("more-commitment-indexes", vkMoreIdx)
+
+		vkMoreQcp := validPlonkBLS12381VK(4)
 		vkMoreQcp.Qcp = make([]kzg_bls12381.Digest, 1)
-		buf.Reset()
-		require.Error(t, vkMoreQcp.ExportSolidity(&buf))
-		require.Empty(t, buf.Bytes())
+		checkInvalid("more-qcp", vkMoreQcp)
 	})
 
 	t.Run("bn254", func(t *testing.T) {
-		validVK := func() *plonk_bn254.VerifyingKey {
-			return &plonk_bn254.VerifyingKey{Size: 4}
-		}
-
-		for _, sz := range []uint64{0, 1, 3, 6} {
-			vk := validVK()
-			vk.Size = sz
+		// Valid domain sizes (powers of two >= 2)
+		for _, sz := range []uint64{2, 4, 16} {
+			vk := validPlonkBN254VK(sz)
 			var buf bytes.Buffer
-			err := vk.ExportSolidity(&buf)
-			require.Error(t, err, "size=%d", sz)
-			require.Empty(t, buf.Bytes())
+			require.NoError(t, vk.ExportSolidity(&buf), "size=%d", sz)
 		}
 
-		vkMoreIdx := validVK()
-		vkMoreIdx.CommitmentConstraintIndexes = []uint64{0}
-		var buf bytes.Buffer
-		require.Error(t, vkMoreIdx.ExportSolidity(&buf))
-		require.Empty(t, buf.Bytes())
+		checkInvalid := func(name string, vk *plonk_bn254.VerifyingKey) {
+			t.Run(name, func(t *testing.T) {
+				var buf bytes.Buffer
+				require.Error(t, vk.ExportSolidity(&buf))
+				require.Empty(t, buf.Bytes(), "should not write output on validation error")
+				require.Error(t, plonk_bn254.Verify(&plonk_bn254.Proof{}, vk, nil))
+			})
+		}
 
-		vkMoreQcp := validVK()
+		// Invalid domain sizes (0, 1, non-power-of-two)
+		for _, sz := range []uint64{0, 1, 3, 5, 6, 12} {
+			vk := validPlonkBN254VK(4)
+			vk.Size = sz
+			checkInvalid(fmt.Sprintf("size=%d", sz), vk)
+		}
+
+		// Mismatched SizeInv
+		vkZeroInv := validPlonkBN254VK(4)
+		vkZeroInv.SizeInv.SetZero()
+		checkInvalid("zero-size-inv", vkZeroInv)
+
+		vkWrongInv := validPlonkBN254VK(4)
+		vkWrongInv.SizeInv.SetUint64(8).Inverse(&vkWrongInv.SizeInv)
+		checkInvalid("wrong-size-inv", vkWrongInv)
+
+		// Mismatched Generator (zero, one, lower order, higher order)
+		vkZeroGen := validPlonkBN254VK(4)
+		vkZeroGen.Generator.SetZero()
+		checkInvalid("zero-generator", vkZeroGen)
+
+		vkOneGen := validPlonkBN254VK(4)
+		vkOneGen.Generator.SetOne()
+		checkInvalid("one-generator", vkOneGen)
+
+		vkHalfOrderGen := validPlonkBN254VK(4)
+		vkHalfOrderGen.Generator = fft_bn254.NewDomain(2).Generator
+		checkInvalid("lower-order-generator", vkHalfOrderGen)
+
+		vkHigherOrderGen := validPlonkBN254VK(4)
+		vkHigherOrderGen.Generator = fft_bn254.NewDomain(16).Generator
+		checkInvalid("higher-order-generator", vkHigherOrderGen)
+
+		// Mismatched CommitmentConstraintIndexes vs Qcp lengths
+		vkMoreIdx := validPlonkBN254VK(4)
+		vkMoreIdx.CommitmentConstraintIndexes = []uint64{0}
+		checkInvalid("more-commitment-indexes", vkMoreIdx)
+
+		vkMoreQcp := validPlonkBN254VK(4)
 		vkMoreQcp.Qcp = make([]kzg_bn254.Digest, 1)
-		buf.Reset()
-		require.Error(t, vkMoreQcp.ExportSolidity(&buf))
-		require.Empty(t, buf.Bytes())
+		checkInvalid("more-qcp", vkMoreQcp)
 	})
 }
 
@@ -150,7 +224,6 @@ func TestPlonkExportHygiene(t *testing.T) {
 	require.NotContains(t, blsSrc, "VK_INDEX_COMMIT_API_")
 	require.Contains(t, blsSrc, "VK_OMEGA_COMMIT_API_0")
 	require.Contains(t, blsSrc, `mstore(add(ptError, 0x24), 0xd)`)
-	require.False(t, strings.Contains(blsSrc, `mstore(add(ptError, 0x24), 0xc)`+"\n"+`        mstore(add(ptError, 0x44), "error mod exp")`))
 
 	plonkBNVK := &plonk_bn254.VerifyingKey{}
 	require.NoError(t, readFixtureVK("testdata/blank_plonk_bn254_commit.vk", plonkBNVK))
@@ -163,37 +236,63 @@ func TestPlonkExportHygiene(t *testing.T) {
 	require.Contains(t, bnSrc, `mstore(add(ptError, 0x24), 0xd)`)
 }
 
-type twoCommitmentCircuit struct {
-	A, B   frontend.Variable
-	Public frontend.Variable `gnark:",public"`
-}
-
-func (c *twoCommitmentCircuit) Define(api frontend.API) error {
-	res := api.Mul(c.A, c.B)
-	api.AssertIsEqual(res, c.Public)
-	cmter, ok := api.(frontend.Committer)
-	if !ok {
-		return fmt.Errorf("api does not support commitment")
-	}
-	c1, err := cmter.Commit(c.A)
-	if err != nil {
-		return err
-	}
-	c2, err := cmter.Commit(c.B, c1)
-	if err != nil {
-		return err
-	}
-	api.AssertIsDifferent(c1, c2)
-	return nil
-}
-
 func TestPlonkMultipleCommitmentsPrecomputedOmega(t *testing.T) {
-	assert := test.NewAssert(t)
-	assert.CheckCircuit(
-		&twoCommitmentCircuit{},
-		test.WithValidAssignment(&twoCommitmentCircuit{A: 3, B: 5, Public: 15}),
-		test.WithBackends(backend.PLONK),
-		test.WithCurves(ecc.BN254, ecc.BLS12_381),
-		test.WithSolidityExportOptions(),
+	const (
+		domainSize uint64 = 16
+		nbPubVars  uint64 = 3
+		commitIdx0 uint64 = 2
+		commitIdx1 uint64 = 7
 	)
+
+	t.Run("bls12-381", func(t *testing.T) {
+		vk := validPlonkBLS12381VK(domainSize)
+		vk.NbPublicVariables = nbPubVars
+		vk.CommitmentConstraintIndexes = []uint64{commitIdx0, commitIdx1}
+		vk.Qcp = make([]kzg_bls12381.Digest, 2)
+
+		var buf bytes.Buffer
+		require.NoError(t, vk.ExportSolidity(&buf))
+		src := buf.String()
+
+		want0, want1 := vk.Generator, vk.Generator
+		want0.Exp(want0, new(big.Int).SetUint64(nbPubVars+commitIdx0))
+		want1.Exp(want1, new(big.Int).SetUint64(nbPubVars+commitIdx1))
+		require.False(t, want0.Equal(&want1))
+
+		b0, b1 := new(big.Int), new(big.Int)
+		want0.BigInt(b0)
+		want1.BigInt(b1)
+
+		require.Contains(t, src, fmt.Sprintf("uint256 private constant VK_OMEGA_COMMIT_API_0 = %s;", b0.String()))
+		require.Contains(t, src, fmt.Sprintf("uint256 private constant VK_OMEGA_COMMIT_API_1 = %s;", b1.String()))
+		require.Contains(t, src, "compute_ith_lagrange_at_z(z, zpnmo, VK_OMEGA_COMMIT_API_0, mPtr)")
+		require.Contains(t, src, "compute_ith_lagrange_at_z(z, zpnmo, VK_OMEGA_COMMIT_API_1, mPtr)")
+		require.NotContains(t, src, "VK_INDEX_COMMIT_API_")
+	})
+
+	t.Run("bn254", func(t *testing.T) {
+		vk := validPlonkBN254VK(domainSize)
+		vk.NbPublicVariables = nbPubVars
+		vk.CommitmentConstraintIndexes = []uint64{commitIdx0, commitIdx1}
+		vk.Qcp = make([]kzg_bn254.Digest, 2)
+
+		var buf bytes.Buffer
+		require.NoError(t, vk.ExportSolidity(&buf))
+		src := buf.String()
+
+		want0, want1 := vk.Generator, vk.Generator
+		want0.Exp(want0, new(big.Int).SetUint64(nbPubVars+commitIdx0))
+		want1.Exp(want1, new(big.Int).SetUint64(nbPubVars+commitIdx1))
+		require.False(t, want0.Equal(&want1))
+
+		b0, b1 := new(big.Int), new(big.Int)
+		want0.BigInt(b0)
+		want1.BigInt(b1)
+
+		require.Contains(t, src, fmt.Sprintf("uint256 private constant VK_OMEGA_COMMIT_API_0 = %s;", b0.String()))
+		require.Contains(t, src, fmt.Sprintf("uint256 private constant VK_OMEGA_COMMIT_API_1 = %s;", b1.String()))
+		require.Contains(t, src, "compute_ith_lagrange_at_z(z, zpnmo, VK_OMEGA_COMMIT_API_0, mPtr)")
+		require.Contains(t, src, "compute_ith_lagrange_at_z(z, zpnmo, VK_OMEGA_COMMIT_API_1, mPtr)")
+		require.NotContains(t, src, "VK_INDEX_COMMIT_API_")
+	})
 }

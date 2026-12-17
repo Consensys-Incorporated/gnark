@@ -30,9 +30,36 @@ var (
 	errAlgebraicRelation   = errors.New("algebraic relation does not hold")
 	errInvalidWitness      = errors.New("witness length is invalid")
 	errInvalidProof        = errors.New("proof length is invalid")
-	errInvalidVerifyingKey = errors.New("verifying key length is invalid")
+	errInvalidVerifyingKey = errors.New("invalid verifying key")
 	errInvalidPoint        = errors.New("point is not on the curve")
 )
+
+func (vk *VerifyingKey) validate() error {
+	if len(vk.CommitmentConstraintIndexes) != len(vk.Qcp) {
+		return fmt.Errorf("%w: %d commitment constraint indexes for %d Qcp commitments", errInvalidVerifyingKey, len(vk.CommitmentConstraintIndexes), len(vk.Qcp))
+	}
+	if vk.Size < 2 || bits.OnesCount64(vk.Size) != 1 {
+		return fmt.Errorf("%w: domain size %d must be a power of two >= 2", errInvalidVerifyingKey, vk.Size)
+	}
+	var s fr.Element
+	s.SetUint64(vk.Size)
+	s.Mul(&s, &vk.SizeInv)
+	if !s.IsOne() {
+		return fmt.Errorf("%w: SizeInv is not the inverse of Size %d", errInvalidVerifyingKey, vk.Size)
+	}
+	// For Size = 2^k (k >= 1), Generator has exact order Size iff Generator^(Size/2) == -1
+	// (equivalently Generator^Size == 1 and Generator^(Size/2) != 1).
+	halfOrderPow := vk.Generator
+	for i := bits.TrailingZeros64(vk.Size) - 1; i > 0; i-- {
+		halfOrderPow.Square(&halfOrderPow)
+	}
+	var minusOne fr.Element
+	minusOne.SetOne().Neg(&minusOne)
+	if !halfOrderPow.Equal(&minusOne) {
+		return fmt.Errorf("%w: Generator is not a primitive %d-th root of unity", errInvalidVerifyingKey, vk.Size)
+	}
+	return nil
+}
 
 func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...backend.VerifierOption) error {
 
@@ -43,8 +70,8 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 		return fmt.Errorf("create backend config: %w", err)
 	}
 
-	if len(vk.CommitmentConstraintIndexes) != len(vk.Qcp) {
-		return errInvalidVerifyingKey
+	if err := vk.validate(); err != nil {
+		return err
 	}
 
 	if len(proof.Bsb22Commitments) != len(vk.Qcp) {
@@ -395,11 +422,8 @@ func deriveRandomness(fs *fiatshamir.Transcript, challenge string, points ...*cu
 //
 // Code has not been audited and is provided as-is, we make no guarantees or warranties to its safety and reliability.
 func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.ExportOption) error {
-	if len(vk.CommitmentConstraintIndexes) != len(vk.Qcp) {
-		return fmt.Errorf("invalid verifying key: %d commitment constraint indexes for %d Qcp commitments", len(vk.CommitmentConstraintIndexes), len(vk.Qcp))
-	}
-	if vk.Size < 2 || bits.OnesCount64(vk.Size) != 1 {
-		return fmt.Errorf("invalid verifying key: domain size %d must be a power of two >= 2", vk.Size)
+	if err := vk.validate(); err != nil {
+		return err
 	}
 
 	funcMap := template.FuncMap{
@@ -445,7 +469,6 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 	if err != nil {
 		return err
 	}
-
 	cfg, err := solidity.NewExportConfig(exportOpts...)
 	if err != nil {
 		return err
