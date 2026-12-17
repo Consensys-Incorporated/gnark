@@ -16,6 +16,7 @@ import { B } from "b.sol";
 contract Verifier is IVerifier {
 
     /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+    /// @dev Identifies the verifying key only, not verifier bytecode or export options (e.g. hash-to-field).
     bytes32 public constant VERIFIER_HASH = 0xc522491d3b8f0f65af346e5c062ad74d37eba1cd0bcc1447431f951234c06ad5;
 
     /// Some of the provided public input values are larger than the field modulus.

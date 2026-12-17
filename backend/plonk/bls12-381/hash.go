@@ -17,11 +17,18 @@ import (
 // It does not validate the key or bind verifier configuration.
 func (vk *VerifyingKey) Hash() [32]byte {
 	h := vkhash.New("gnark/vk-hash/v1/plonk/bls12_381")
+	// Hoist fixed-size scratch buffers so hash.Hash.Write causes at most one
+	// heap escape per buffer instead of one per point.
 	var scalar [fr.Bytes]byte
 	var b1 [curve.SizeOfG1AffineUncompressed]byte
+	var b2 [curve.SizeOfG2AffineUncompressed]byte
 	g1 := func(p *curve.G1Affine) {
 		b1 = p.RawBytes()
 		h.Bytes(b1[:])
+	}
+	g2 := func(p *curve.G2Affine) {
+		b2 = p.RawBytes()
+		h.Bytes(b2[:])
 	}
 
 	h.Uint64(vk.Size)
@@ -49,10 +56,8 @@ func (vk *VerifyingKey) Hash() [32]byte {
 		h.Uint64(index)
 	}
 	g1(&vk.Kzg.G1)
-	var b2 [curve.SizeOfG2AffineUncompressed]byte
 	for i := range vk.Kzg.G2 {
-		b2 = vk.Kzg.G2[i].RawBytes()
-		h.Bytes(b2[:])
+		g2(&vk.Kzg.G2[i])
 	}
 	return h.Sum()
 }

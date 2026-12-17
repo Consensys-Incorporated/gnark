@@ -108,7 +108,9 @@ type VerifyingKey interface {
 	// The tag is the ASCII byte list "gnark/vk-hash/v1/groth16/<curve>", with
 	// <curve> one of bn254, bls12_381, bls12_377, bw6_761. Each list starts
 	// with its element count, including the tag and each nested list. Nil and
-	// empty lists are equivalent. Counts and indexes are big-endian uint64.
+	// empty lists are equivalent. Counts and indexes are non-negative
+	// big-endian uint64; Hash panics if any index in
+	// PublicAndCommitmentCommitted is negative.
 	// Each commitment key is G then GSigmaNeg, both G2. G1.Beta and G1.Delta
 	// are included even though verification does not use them. Precomputed
 	// negations and the pairing are excluded.

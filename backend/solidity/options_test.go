@@ -146,11 +146,15 @@ func TestEmptyConfig(t *testing.T) {
 	if cfg.Functions != "" {
 		t.Error("expected empty functions")
 	}
+	if cfg.IncludeVerifierHash {
+		t.Error("expected IncludeVerifierHash to be false by default")
+	}
 }
 
 func newGroth16Options() []solidity.ExportOption {
 	return []solidity.ExportOption{
 		solidity.WithHashToFieldFunction(sha3.NewLegacyKeccak256()),
+		solidity.WithVerifierHash(),
 		solidity.WithImport(strings.NewReader(`import { B } from "b.sol";`)),
 		solidity.WithImport(strings.NewReader(`import { A } from "a.sol";`)),
 		solidity.WithInterface(strings.NewReader("IVerifier")),
@@ -166,6 +170,7 @@ func newGroth16Options() []solidity.ExportOption {
 
 func newPlonkOptions() []solidity.ExportOption {
 	return []solidity.ExportOption{
+		solidity.WithVerifierHash(),
 		solidity.WithImport(strings.NewReader(`import { B } from "b.sol";`)),
 		solidity.WithImport(strings.NewReader(`import { A } from "a.sol";`)),
 		solidity.WithInterface(strings.NewReader("IVerifier")),
@@ -257,12 +262,12 @@ func TestGroth16ConcurrentExport(t *testing.T) {
 			// reads the same key. A temporary sign change would invert its output.
 			r, w := io.Pipe()
 			defer r.Close()
-			go func() { w.CloseWithError(vk.ExportSolidity(w)) }()
+			go func() { w.CloseWithError(vk.ExportSolidity(w, solidity.WithVerifierHash())) }()
 			var first, second bytes.Buffer
 			_, err = io.CopyN(&first, r, 1)
 			require.NoError(t, err)
 			require.Equal(t, want, vk.Hash())
-			require.NoError(t, vk.ExportSolidity(&second))
+			require.NoError(t, vk.ExportSolidity(&second, solidity.WithVerifierHash()))
 			_, err = first.ReadFrom(r)
 			require.NoError(t, err)
 			require.Equal(t, first.Bytes(), second.Bytes())
@@ -295,9 +300,10 @@ func TestGroth16ExportWithoutPrecompute(t *testing.T) {
 		raw.PublicAndCommitmentCommitted = loaded.PublicAndCommitmentCommitted
 
 		var want, got bytes.Buffer
-		require.NoError(t, loaded.ExportSolidity(&want))
-		require.NoError(t, raw.ExportSolidity(&got))
+		require.NoError(t, loaded.ExportSolidity(&want, solidity.WithVerifierHash()))
+		require.NoError(t, raw.ExportSolidity(&got, solidity.WithVerifierHash()))
 		require.Equal(t, want.Bytes(), got.Bytes())
+		require.Equal(t, loaded.Hash(), raw.Hash())
 	})
 
 	t.Run("bls12-381", func(t *testing.T) {
@@ -317,9 +323,10 @@ func TestGroth16ExportWithoutPrecompute(t *testing.T) {
 		raw.PublicAndCommitmentCommitted = loaded.PublicAndCommitmentCommitted
 
 		var want, got bytes.Buffer
-		require.NoError(t, loaded.ExportSolidity(&want))
-		require.NoError(t, raw.ExportSolidity(&got))
+		require.NoError(t, loaded.ExportSolidity(&want, solidity.WithVerifierHash()))
+		require.NoError(t, raw.ExportSolidity(&got, solidity.WithVerifierHash()))
 		require.Equal(t, want.Bytes(), got.Bytes())
+		require.Equal(t, loaded.Hash(), raw.Hash())
 	})
 }
 
@@ -361,7 +368,7 @@ func TestOutput(t *testing.T) {
 			err = vk.ExportSolidity(&b)
 			assert.NoError(err)
 			assert.Equal(existing, b.Bytes())
-			assert.Contains(b.String(), constant)
+			assert.NotContains(b.String(), "VERIFIER_HASH")
 		}, "blank")
 		assert.Run(func(assert *test.Assert) {
 			existing, err := os.ReadFile(optionsFile)
@@ -374,13 +381,13 @@ func TestOutput(t *testing.T) {
 		}, "options")
 		assert.Run(func(assert *test.Assert) {
 			var b strings.Builder
-			assert.NoError(vk.ExportSolidity(&b, solidity.WithoutVerifierHash()))
-			assert.NotContains(b.String(), "VERIFIER_HASH")
-		}, "without-hash")
+			assert.NoError(vk.ExportSolidity(&b, solidity.WithVerifierHash()))
+			assert.Contains(b.String(), constant)
+		}, "with-hash")
 		if _, ok := vk.(groth16.VerifyingKey); ok {
 			assert.Run(func(assert *test.Assert) {
 				var b strings.Builder
-				assert.NoError(vk.ExportSolidity(&b, solidity.WithHashToFieldFunction(sha256.New())))
+				assert.NoError(vk.ExportSolidity(&b, solidity.WithHashToFieldFunction(sha256.New()), solidity.WithVerifierHash()))
 				assert.Contains(b.String(), constant)
 			}, "sha256")
 		}

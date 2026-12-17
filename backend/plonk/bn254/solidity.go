@@ -27,9 +27,10 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 {{- end }}
 
 contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
-  {{- if not .Cfg.OmitVerifierHash }}
+  {{- if .Cfg.IncludeVerifierHash }}
 
   /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+  /// @dev Identifies the verifying key only, not verifier bytecode or export options.
   bytes32 public constant VERIFIER_HASH = 0x{{ printf "%x" .VerifierHash }};
   {{- end }}
 

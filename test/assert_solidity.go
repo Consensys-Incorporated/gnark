@@ -61,11 +61,11 @@ func (assert *Assert) solidityVerification(b backend.ID, c ecc.ID, vk solidityVe
 	fSolidity, err := os.Create(filepath.Join(tmpDir, "gnark_verifier.sol"))
 	assert.NoError(err)
 
-	// Inspect the resolved options once: some of them consume readers. A
-	// user-supplied getter after WithoutVerifierHash has its own semantics.
+	// Inspect the resolved options once: some of them consume readers. Only
+	// verify VERIFIER_HASH when gnark's built-in getter is enabled.
 	var expectedHash *[32]byte
 	opts = append(slices.Clip(opts), func(cfg *solidity.ExportConfig) error {
-		if !cfg.OmitVerifierHash {
+		if cfg.IncludeVerifierHash {
 			digest := vk.Hash()
 			expectedHash = &digest
 		}

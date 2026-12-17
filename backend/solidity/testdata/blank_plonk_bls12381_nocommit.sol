@@ -20,9 +20,6 @@ pragma solidity ^0.8.0;
 
 contract PlonkVerifier {
 
-  /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
-  bytes32 public constant VERIFIER_HASH = 0x55c82689287380634c685619a7b46e89866576d55c2ff1e3d92aa2960d51f795;
-
   uint256 private constant R_MOD = 52435875175126190479447740508185965837690552500527637822603658699938581184513;
   uint256 private constant R_MOD_MINUS_ONE = 52435875175126190479447740508185965837690552500527637822603658699938581184512;
   // Pair the positive folded opening proof with the negation of the second SRS point.

@@ -139,12 +139,30 @@ func TestNoCommitment(t *testing.T) {
 	}, "PLONK")
 }
 
+func TestWithVerifierHash(t *testing.T) {
+	if !test.SolcCheck {
+		t.Skip("requires Solidity checks")
+	}
+	// Opting into VERIFIER_HASH must deploy and return vk.Hash() on chain.
+	for _, id := range []ecc.ID{ecc.BN254, ecc.BLS12_381} {
+		for _, scheme := range []backend.ID{backend.GROTH16, backend.PLONK} {
+			t.Run(id.String()+"/"+scheme.String(), func(t *testing.T) {
+				test.NewAssert(t).CheckCircuit(&noCommitCircuit{},
+					test.WithCurves(id), test.WithBackends(scheme),
+					test.WithValidAssignment(&noCommitCircuit{A: 2, B: 3, Out: 6}),
+					test.WithSolidityExportOptions(solidity.WithVerifierHash()),
+				)
+			})
+		}
+	}
+}
+
 func TestCustomVerifierHashGetter(t *testing.T) {
 	if !test.SolcCheck {
 		t.Skip("requires Solidity checks")
 	}
-	// A custom getter must neither conflict with the generated ABI nor be
-	// mistaken for gnark's key fingerprint by the deployment check.
+	// Default export omits VERIFIER_HASH, so a custom getter must neither
+	// conflict with the generated ABI nor be checked against vk.Hash().
 	const getter = `function VERIFIER_HASH() external pure returns (bytes32) { return bytes32(uint256(42)); }`
 	for _, id := range []ecc.ID{ecc.BN254, ecc.BLS12_381} {
 		for _, scheme := range []backend.ID{backend.GROTH16, backend.PLONK} {
@@ -152,7 +170,7 @@ func TestCustomVerifierHashGetter(t *testing.T) {
 				test.NewAssert(t).CheckCircuit(&noCommitCircuit{},
 					test.WithCurves(id), test.WithBackends(scheme),
 					test.WithValidAssignment(&noCommitCircuit{A: 2, B: 3, Out: 6}),
-					test.WithSolidityExportOptions(solidity.WithoutVerifierHash(), solidity.WithFunctions(strings.NewReader(getter))),
+					test.WithSolidityExportOptions(solidity.WithFunctions(strings.NewReader(getter))),
 				)
 			})
 		}

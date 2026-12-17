@@ -77,4 +77,8 @@ func TestVerifyingKeyHash(t *testing.T) {
 	require.NotEqual(t, nilHash, oneList)
 	empty.PublicAndCommitmentCommitted[0] = []int{}
 	require.Equal(t, oneList, empty.Hash())
+
+	neg := newKey()
+	neg.PublicAndCommitmentCommitted = [][]int{ {-1} }
+	require.Panics(t, func() { neg.Hash() })
 }

@@ -17,8 +17,8 @@ type ExportOption func(*ExportConfig) error
 type ExportConfig struct {
 	PragmaVersion string
 	HashToFieldFn hash.Hash
-	// OmitVerifierHash disables the built-in VERIFIER_HASH getter.
-	OmitVerifierHash bool
+	// IncludeVerifierHash emits the public bytes32 VERIFIER_HASH constant.
+	IncludeVerifierHash bool
 	// Imports contains additional import statements to include in the generated contract.
 	// Each key is an import statement (without semicolon), sorted by key for deterministic output.
 	Imports map[string]struct{}
@@ -55,15 +55,14 @@ func WithPragmaVersion(version string) ExportOption {
 	}
 }
 
-// WithoutVerifierHash omits the public bytes32 VERIFIER_HASH constant, for
-// example when [WithFunctions] provides a custom VERIFIER_HASH() getter.
-// By default the getter returns the verifying key's Hash. The hash identifies
-// only the key: different export options (including [WithHashToFieldFunction])
-// or verifier implementations can yield the same value. A registry must trust
-// the contract separately; the getter does not authenticate its bytecode.
-func WithoutVerifierHash() ExportOption {
+// WithVerifierHash includes a public bytes32 VERIFIER_HASH constant set to the
+// verifying key's Hash. The hash identifies only the verifying key: different
+// export options (including [WithHashToFieldFunction]) or verifier
+// implementations can yield the same value. A registry must trust the contract
+// separately; the constant does not authenticate its bytecode.
+func WithVerifierHash() ExportOption {
 	return func(cfg *ExportConfig) error {
-		cfg.OmitVerifierHash = true
+		cfg.IncludeVerifierHash = true
 		return nil
 	}
 }

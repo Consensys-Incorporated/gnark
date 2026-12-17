@@ -255,7 +255,7 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 		Cfg: cfg,
 		Vk:  vk,
 	}
-	if !cfg.OmitVerifierHash {
+	if cfg.IncludeVerifierHash {
 		data.VerifierHash = vk.Hash()
 	}
 	return tmpl.Execute(w, &data)

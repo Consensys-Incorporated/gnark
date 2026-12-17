@@ -467,14 +467,14 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 
 	data := struct {
 		Cfg          solidity.ExportConfig
-		Vk           *VerifyingKey
+		Vk           VerifyingKey
 		VerifierHash [32]byte
 	}{
 		Cfg: cfg,
-		Vk:  vk,
+		Vk:  *vk,
 	}
-	if !cfg.OmitVerifierHash {
-		data.VerifierHash = vk.Hash()
+	if cfg.IncludeVerifierHash {
+		data.VerifierHash = data.Vk.Hash()
 	}
 	return t.Execute(w, &data)
 }

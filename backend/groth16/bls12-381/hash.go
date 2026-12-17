@@ -15,7 +15,8 @@ import (
 // It does not validate the key or bind verifier configuration.
 func (vk *VerifyingKey) Hash() [32]byte {
 	h := vkhash.New("gnark/vk-hash/v1/groth16/bls12_381")
-	// Reuse the encoding buffers even for large public input vectors.
+	// Hoist fixed-size scratch buffers so hash.Hash.Write causes at most one
+	// heap escape per buffer instead of one per point in large keys.
 	var b1 [curve.SizeOfG1AffineUncompressed]byte
 	var b2 [curve.SizeOfG2AffineUncompressed]byte
 	g1 := func(p *curve.G1Affine) {
@@ -46,6 +47,9 @@ func (vk *VerifyingKey) Hash() [32]byte {
 	for _, indexes := range vk.PublicAndCommitmentCommitted {
 		h.Uint64(uint64(len(indexes)))
 		for _, index := range indexes {
+			if index < 0 {
+				panic("negative index in PublicAndCommitmentCommitted")
+			}
 			h.Uint64(uint64(index))
 		}
 	}
