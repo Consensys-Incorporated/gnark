@@ -59,6 +59,9 @@ func WithPragmaVersion(version string) ExportOption {
 // bytes to field. If not set then the default hash function based on RFC 9380
 // is used. Used mainly for compatibility between different systems and
 // efficient recursion.
+//
+// The passed [hash.Hash] instance is reset and read during export, so the
+// returned option must not be shared across concurrent exports.
 func WithHashToFieldFunction(hFunc hash.Hash) ExportOption {
 	return func(cfg *ExportConfig) error {
 		cfg.HashToFieldFn = hFunc
@@ -202,8 +205,12 @@ func WithProverTargetSolidityVerifier(bid backend.ID) backend.ProverOption {
 	switch bid {
 	case backend.GROTH16:
 		// Solidity verifier does not support standard hash-to-field function.
-		// Choose efficient one.
-		return backend.WithProverHashToFieldFunction(sha3.NewLegacyKeccak256())
+		// Choose efficient one, allocating a fresh instance per config so a
+		// saved option can be reused concurrently.
+		return func(cfg *backend.ProverConfig) error {
+			cfg.HashToFieldFn = sha3.NewLegacyKeccak256()
+			return nil
+		}
 	case backend.PLONK:
 		// default hash function works for PLONK. We just have to return a no-op option
 		return func(*backend.ProverConfig) error {
@@ -224,8 +231,12 @@ func WithVerifierTargetSolidityVerifier(bid backend.ID) backend.VerifierOption {
 	switch bid {
 	case backend.GROTH16:
 		// Solidity verifier does not support standard hash-to-field function.
-		// Choose efficient one.
-		return backend.WithVerifierHashToFieldFunction(sha3.NewLegacyKeccak256())
+		// Choose efficient one, allocating a fresh instance per config so a
+		// saved option can be reused concurrently.
+		return func(cfg *backend.VerifierConfig) error {
+			cfg.HashToFieldFn = sha3.NewLegacyKeccak256()
+			return nil
+		}
 	case backend.PLONK:
 		// default hash function works for PLONK. We just have to return a no-op option
 		return func(*backend.VerifierConfig) error {

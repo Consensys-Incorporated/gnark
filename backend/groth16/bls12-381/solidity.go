@@ -68,34 +68,37 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     uint256 constant ALPHA_Y_LO = {{ fpstr_lo .Vk.G1.Alpha.Y }};
 
     // Groth16 beta point in G2 (negated)
-    uint256 constant BETA_NEG_X_0_HI = {{ fpstr_hi .Vk.G2.Beta.X.A0 }};
-    uint256 constant BETA_NEG_X_0_LO = {{ fpstr_lo .Vk.G2.Beta.X.A0 }};
-    uint256 constant BETA_NEG_X_1_HI = {{ fpstr_hi .Vk.G2.Beta.X.A1 }};
-    uint256 constant BETA_NEG_X_1_LO = {{ fpstr_lo .Vk.G2.Beta.X.A1 }};
-    uint256 constant BETA_NEG_Y_0_HI = {{ fpstr_hi .Vk.G2.Beta.Y.A0 }};
-    uint256 constant BETA_NEG_Y_0_LO = {{ fpstr_lo .Vk.G2.Beta.Y.A0 }};
-    uint256 constant BETA_NEG_Y_1_HI = {{ fpstr_hi .Vk.G2.Beta.Y.A1 }};
-    uint256 constant BETA_NEG_Y_1_LO = {{ fpstr_lo .Vk.G2.Beta.Y.A1 }};
+    {{- $betaNeg := negG2 .Vk.G2.Beta }}
+    uint256 constant BETA_NEG_X_0_HI = {{ fpstr_hi $betaNeg.X.A0 }};
+    uint256 constant BETA_NEG_X_0_LO = {{ fpstr_lo $betaNeg.X.A0 }};
+    uint256 constant BETA_NEG_X_1_HI = {{ fpstr_hi $betaNeg.X.A1 }};
+    uint256 constant BETA_NEG_X_1_LO = {{ fpstr_lo $betaNeg.X.A1 }};
+    uint256 constant BETA_NEG_Y_0_HI = {{ fpstr_hi $betaNeg.Y.A0 }};
+    uint256 constant BETA_NEG_Y_0_LO = {{ fpstr_lo $betaNeg.Y.A0 }};
+    uint256 constant BETA_NEG_Y_1_HI = {{ fpstr_hi $betaNeg.Y.A1 }};
+    uint256 constant BETA_NEG_Y_1_LO = {{ fpstr_lo $betaNeg.Y.A1 }};
 
     // Groth16 gamma point in G2 (negated)
-    uint256 constant GAMMA_NEG_X_0_HI = {{ fpstr_hi .Vk.G2.Gamma.X.A0 }};
-    uint256 constant GAMMA_NEG_X_0_LO = {{ fpstr_lo .Vk.G2.Gamma.X.A0 }};
-    uint256 constant GAMMA_NEG_X_1_HI = {{ fpstr_hi .Vk.G2.Gamma.X.A1 }};
-    uint256 constant GAMMA_NEG_X_1_LO = {{ fpstr_lo .Vk.G2.Gamma.X.A1 }};
-    uint256 constant GAMMA_NEG_Y_0_HI = {{ fpstr_hi .Vk.G2.Gamma.Y.A0 }};
-    uint256 constant GAMMA_NEG_Y_0_LO = {{ fpstr_lo .Vk.G2.Gamma.Y.A0 }};
-    uint256 constant GAMMA_NEG_Y_1_HI = {{ fpstr_hi .Vk.G2.Gamma.Y.A1 }};
-    uint256 constant GAMMA_NEG_Y_1_LO = {{ fpstr_lo .Vk.G2.Gamma.Y.A1 }};
+    {{- $gammaNeg := negG2 .Vk.G2.Gamma }}
+    uint256 constant GAMMA_NEG_X_0_HI = {{ fpstr_hi $gammaNeg.X.A0 }};
+    uint256 constant GAMMA_NEG_X_0_LO = {{ fpstr_lo $gammaNeg.X.A0 }};
+    uint256 constant GAMMA_NEG_X_1_HI = {{ fpstr_hi $gammaNeg.X.A1 }};
+    uint256 constant GAMMA_NEG_X_1_LO = {{ fpstr_lo $gammaNeg.X.A1 }};
+    uint256 constant GAMMA_NEG_Y_0_HI = {{ fpstr_hi $gammaNeg.Y.A0 }};
+    uint256 constant GAMMA_NEG_Y_0_LO = {{ fpstr_lo $gammaNeg.Y.A0 }};
+    uint256 constant GAMMA_NEG_Y_1_HI = {{ fpstr_hi $gammaNeg.Y.A1 }};
+    uint256 constant GAMMA_NEG_Y_1_LO = {{ fpstr_lo $gammaNeg.Y.A1 }};
 
     // Groth16 delta point in G2 (negated)
-    uint256 constant DELTA_NEG_X_0_HI = {{ fpstr_hi .Vk.G2.Delta.X.A0 }};
-    uint256 constant DELTA_NEG_X_0_LO = {{ fpstr_lo .Vk.G2.Delta.X.A0 }};
-    uint256 constant DELTA_NEG_X_1_HI = {{ fpstr_hi .Vk.G2.Delta.X.A1 }};
-    uint256 constant DELTA_NEG_X_1_LO = {{ fpstr_lo .Vk.G2.Delta.X.A1 }};
-    uint256 constant DELTA_NEG_Y_0_HI = {{ fpstr_hi .Vk.G2.Delta.Y.A0 }};
-    uint256 constant DELTA_NEG_Y_0_LO = {{ fpstr_lo .Vk.G2.Delta.Y.A0 }};
-    uint256 constant DELTA_NEG_Y_1_HI = {{ fpstr_hi .Vk.G2.Delta.Y.A1 }};
-    uint256 constant DELTA_NEG_Y_1_LO = {{ fpstr_lo .Vk.G2.Delta.Y.A1 }};
+    {{- $deltaNeg := negG2 .Vk.G2.Delta }}
+    uint256 constant DELTA_NEG_X_0_HI = {{ fpstr_hi $deltaNeg.X.A0 }};
+    uint256 constant DELTA_NEG_X_0_LO = {{ fpstr_lo $deltaNeg.X.A0 }};
+    uint256 constant DELTA_NEG_X_1_HI = {{ fpstr_hi $deltaNeg.X.A1 }};
+    uint256 constant DELTA_NEG_X_1_LO = {{ fpstr_lo $deltaNeg.X.A1 }};
+    uint256 constant DELTA_NEG_Y_0_HI = {{ fpstr_hi $deltaNeg.Y.A0 }};
+    uint256 constant DELTA_NEG_Y_0_LO = {{ fpstr_lo $deltaNeg.Y.A0 }};
+    uint256 constant DELTA_NEG_Y_1_HI = {{ fpstr_hi $deltaNeg.Y.A1 }};
+    uint256 constant DELTA_NEG_Y_1_LO = {{ fpstr_lo $deltaNeg.Y.A1 }};
 
     {{- if gt $numCommitments 0 }}
     // Pedersen G point in G2
