@@ -231,6 +231,10 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 		"hashFnName": func() string {
 			return hashFnName
 		},
+		"negG2": func(p curve.G2Affine) curve.G2Affine {
+			p.Neg(&p)
+			return p
+		},
 	}
 
 	if len(vk.PublicAndCommitmentCommitted) == 1 {
@@ -242,17 +246,11 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 		return err
 	}
 
-	// Only the Solidity verifier needs negated points. Other callers may be
-	// reading the original key while the template executes.
-	data := struct {
+	return tmpl.Execute(w, struct {
 		Cfg solidity.ExportConfig
-		Vk  VerifyingKey
+		Vk  *VerifyingKey
 	}{
 		Cfg: cfg,
-		Vk:  *vk,
-	}
-	data.Vk.G2.Beta.Neg(&vk.G2.Beta)
-	data.Vk.G2.Gamma = vk.G2.gammaNeg
-	data.Vk.G2.Delta = vk.G2.deltaNeg
-	return tmpl.Execute(w, &data)
+		Vk:  vk,
+	})
 }

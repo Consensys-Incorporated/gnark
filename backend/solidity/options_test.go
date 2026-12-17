@@ -10,6 +10,8 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark/backend/groth16"
+	groth16_bls12381 "github.com/consensys/gnark/backend/groth16/bls12-381"
+	groth16_bn254 "github.com/consensys/gnark/backend/groth16/bn254"
 	"github.com/consensys/gnark/backend/plonk"
 	"github.com/consensys/gnark/backend/solidity"
 	"github.com/consensys/gnark/test"
@@ -268,6 +270,52 @@ func TestGroth16ConcurrentExport(t *testing.T) {
 			require.Equal(t, encoded, after.Bytes())
 		})
 	}
+}
+
+func TestGroth16ExportWithoutPrecompute(t *testing.T) {
+	t.Run("bn254", func(t *testing.T) {
+		encoded, err := os.ReadFile("testdata/blank_groth16_bn254_commit.vk")
+		require.NoError(t, err)
+		var loaded groth16_bn254.VerifyingKey
+		_, err = loaded.ReadFrom(bytes.NewReader(encoded))
+		require.NoError(t, err)
+
+		// Copy only exported fields; unexported gammaNeg/deltaNeg stay zero.
+		var raw groth16_bn254.VerifyingKey
+		raw.G1 = loaded.G1
+		raw.G2.Beta = loaded.G2.Beta
+		raw.G2.Gamma = loaded.G2.Gamma
+		raw.G2.Delta = loaded.G2.Delta
+		raw.CommitmentKeys = loaded.CommitmentKeys
+		raw.PublicAndCommitmentCommitted = loaded.PublicAndCommitmentCommitted
+
+		var want, got bytes.Buffer
+		require.NoError(t, loaded.ExportSolidity(&want))
+		require.NoError(t, raw.ExportSolidity(&got))
+		require.Equal(t, want.Bytes(), got.Bytes())
+	})
+
+	t.Run("bls12-381", func(t *testing.T) {
+		encoded, err := os.ReadFile("testdata/blank_groth16_bls12381_commit.vk")
+		require.NoError(t, err)
+		var loaded groth16_bls12381.VerifyingKey
+		_, err = loaded.ReadFrom(bytes.NewReader(encoded))
+		require.NoError(t, err)
+
+		// Copy only exported fields; unexported gammaNeg/deltaNeg stay zero.
+		var raw groth16_bls12381.VerifyingKey
+		raw.G1 = loaded.G1
+		raw.G2.Beta = loaded.G2.Beta
+		raw.G2.Gamma = loaded.G2.Gamma
+		raw.G2.Delta = loaded.G2.Delta
+		raw.CommitmentKeys = loaded.CommitmentKeys
+		raw.PublicAndCommitmentCommitted = loaded.PublicAndCommitmentCommitted
+
+		var want, got bytes.Buffer
+		require.NoError(t, loaded.ExportSolidity(&want))
+		require.NoError(t, raw.ExportSolidity(&got))
+		require.Equal(t, want.Bytes(), got.Bytes())
+	})
 }
 
 func TestOutput(t *testing.T) {
