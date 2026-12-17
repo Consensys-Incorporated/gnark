@@ -217,9 +217,28 @@ func TestCommitment(t *testing.T) {
 	}
 }
 
+type chainedPublicCommitCircuit struct {
+	Public frontend.Variable `gnark:",public"`
+	X, Y   frontend.Variable
+}
+
+func (c *chainedPublicCommitCircuit) Define(api frontend.API) error {
+	committer := api.(frontend.Committer)
+	c0, err := committer.Commit(c.Public, c.X)
+	if err != nil {
+		return err
+	}
+	c1, err := committer.Commit(c0, c.Y)
+	if err != nil {
+		return err
+	}
+	api.AssertIsDifferent(c1, c.Y)
+	return nil
+}
+
 func TestConcurrentVerifyPreservesInputs(t *testing.T) {
 	field := ecc.BN254.ScalarField()
-	assignment := &commitmentCircuit{Public: []frontend.Variable{0}, X: []frontend.Variable{0}}
+	assignment := &chainedPublicCommitCircuit{Public: 1, X: 2, Y: 3}
 	verifyTwice := func(t *testing.T, verify func() error) {
 		t.Helper()
 		var g errgroup.Group
@@ -229,17 +248,19 @@ func TestConcurrentVerifyPreservesInputs(t *testing.T) {
 	}
 
 	t.Run("groth16", func(t *testing.T) {
-		ccs, err := frontend.Compile(field, r1cs.NewBuilder, hollow(assignment))
+		ccs, err := frontend.Compile(field, r1cs.NewBuilder, &chainedPublicCommitCircuit{})
 		require.NoError(t, err)
 		var pk groth16.ProvingKey
 		var vk groth16.VerifyingKey
 		require.NoError(t, groth16.Setup(ccs.(*cs.R1CS), &pk, &vk))
+		require.Len(t, vk.PublicAndCommitmentCommitted, 2)
 		w, err := frontend.NewWitness(assignment, field)
 		require.NoError(t, err)
 		proof, err := groth16.Prove(ccs.(*cs.R1CS), &pk, w)
 		require.NoError(t, err)
 
-		// The public prefix shares a backing array with the secret witness.
+		// The public prefix shares a backing array with the two secret inputs,
+		// giving spare capacity for both chained commitment hashes.
 		full := w.Vector().(fr.Vector)
 		before := slices.Clone(full)
 		verifyTwice(t, func() error { return groth16.Verify(proof, &vk, full[:1]) })
@@ -247,7 +268,7 @@ func TestConcurrentVerifyPreservesInputs(t *testing.T) {
 	})
 
 	t.Run("plonk", func(t *testing.T) {
-		ccs, err := frontend.Compile(field, scs.NewBuilder, hollow(assignment))
+		ccs, err := frontend.Compile(field, scs.NewBuilder, &chainedPublicCommitCircuit{})
 		require.NoError(t, err)
 		srs, lagrange, err := unsafekzg.NewSRS(ccs)
 		require.NoError(t, err)
@@ -260,6 +281,7 @@ func TestConcurrentVerifyPreservesInputs(t *testing.T) {
 
 		// Leave room for all ten extra MSM points in the proof's backing array.
 		n := len(proof.Bsb22Commitments)
+		require.Equal(t, 2, n)
 		storage := make([]kzg.Digest, n+10)
 		copy(storage, proof.Bsb22Commitments)
 		proof.Bsb22Commitments = storage[:n]
