@@ -70,6 +70,19 @@ func main() {
 	_, err = instance.CallRaw(nil, calldata)
 	checkErr(err, "calling verifier on chain")
 	fmt.Printf("gas used: verifyProof=%d (estimate)\n", estimateGas(client, addr, calldata))
+{{- if eq .NbPublicInputs 0 }}
+
+	// Tampering with the proof (flipping a byte in C) must cause verifyProof to revert.
+	tamperedProof := append([]byte(nil), proofBytes...)
+{{- if eq .Curve "bn254" }}
+	tamperedProof[255] ^= 1
+{{- else }}
+	tamperedProof[383] ^= 1
+{{- end }}
+	if _, err = instance.CallRaw(nil, verifier.PackVerifyProof(tamperedProof)); err == nil {
+		panic("verifier accepted a tampered proof")
+	}
+{{- end }}
 {{- if eq .Curve "bn254" }}
 
 	// compress proof (only available for BN254)
@@ -93,6 +106,22 @@ func main() {
 	_, err = instance.CallRaw(nil, calldata)
 	checkErr(err, "calling verifier with compressed proof on chain")
 	fmt.Printf("gas used: verifyCompressedProof=%d (estimate)\n", estimateGas(client, addr, calldata))
+{{- if eq .NbPublicInputs 0 }}
+
+	// Tampering with the compressed proof (mutating C) must cause verifyCompressedProof to revert.
+{{- if eq .NbCommitments 0 }}
+	tamperedCompressed := compressed
+	tamperedCompressed[3] = new(big.Int).Xor(compressed[3], big.NewInt(1))
+	calldata = verifier.PackVerifyCompressedProof(tamperedCompressed)
+{{- else }}
+	tamperedCompressed := compressed.Compressed
+	tamperedCompressed[3] = new(big.Int).Xor(compressed.Compressed[3], big.NewInt(1))
+	calldata = verifier.PackVerifyCompressedProof(tamperedCompressed, compressed.CompressedCommitments, compressed.CompressedCommitmentPok)
+{{- end }}
+	if _, err = instance.CallRaw(nil, calldata); err == nil {
+		panic("verifier accepted a tampered compressed proof")
+	}
+{{- end }}
 {{- end }}
 {{- else }}
 	// Verify returns false on invalid proofs
