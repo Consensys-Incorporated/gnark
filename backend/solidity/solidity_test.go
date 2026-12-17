@@ -61,6 +61,53 @@ func TestPlonkSmallPublicWitness(t *testing.T) {
 	}
 }
 
+type zeroPublicCommitCircuit struct {
+	A, B frontend.Variable
+}
+
+func (c *zeroPublicCommitCircuit) Define(api frontend.API) error {
+	res := api.Mul(c.A, c.B)
+	api.AssertIsEqual(res, 6)
+	cmter, ok := api.(frontend.Committer)
+	if !ok {
+		return fmt.Errorf("api does not support commitment")
+	}
+	cmt, err := cmter.Commit(res)
+	if err != nil {
+		return err
+	}
+	api.AssertIsDifferent(cmt, res)
+	return nil
+}
+
+func TestGroth16ZeroPublicInputs(t *testing.T) {
+	tests := []struct {
+		name       string
+		circuit    frontend.Circuit
+		assignment frontend.Circuit
+	}{
+		{
+			name:       "no-commitment",
+			circuit:    &squareCircuit{},
+			assignment: &squareCircuit{Root: 3},
+		},
+		{
+			name:       "single-commitment",
+			circuit:    &zeroPublicCommitCircuit{},
+			assignment: &zeroPublicCommitCircuit{A: 2, B: 3},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			test.NewAssert(t).CheckCircuit(tc.circuit,
+				test.WithCurves(ecc.BN254, ecc.BLS12_381),
+				test.WithBackends(backend.GROTH16),
+				test.WithValidAssignment(tc.assignment),
+			)
+		})
+	}
+}
+
 type commitCircuit struct {
 	A, B, Out frontend.Variable `gnark:",public"`
 }
