@@ -165,6 +165,9 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 		if cfg.HashToFieldFn.Size() < fr.Bytes {
 			nbBuf = cfg.HashToFieldFn.Size()
 		}
+		if len(vk.CommitmentConstraintIndexes) > 0 {
+			cfg.HashToFieldFn.Reset()
+		}
 		var wPowI, den, lagrange fr.Element
 		for i, cci := range vk.CommitmentConstraintIndexes {
 			cfg.HashToFieldFn.Write(proof.Bsb22Commitments[i].Marshal())

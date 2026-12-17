@@ -1,6 +1,7 @@
 package test
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"reflect"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/consensys/gnark/backend"
 	groth16 "github.com/consensys/gnark/backend/groth16/bn254"
 	plonk "github.com/consensys/gnark/backend/plonk/bn254"
+	"github.com/consensys/gnark/backend/solidity"
 	"github.com/consensys/gnark/backend/witness"
 	cs "github.com/consensys/gnark/constraint/bn254"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
@@ -265,6 +267,19 @@ func TestConcurrentVerifyPreservesInputs(t *testing.T) {
 		before := slices.Clone(full)
 		verifyTwice(t, func() error { return groth16.Verify(proof, &vk, full[:1]) })
 		require.Equal(t, before, full)
+
+		// A saved TargetSolidityVerifier option allocates a fresh hash per call.
+		solProof, err := groth16.Prove(ccs.(*cs.R1CS), &pk, w, solidity.WithProverTargetSolidityVerifier(backend.GROTH16))
+		require.NoError(t, err)
+		solOpt := solidity.WithVerifierTargetSolidityVerifier(backend.GROTH16)
+		verifyTwice(t, func() error { return groth16.Verify(solProof, &vk, full[:1], solOpt) })
+
+		// Leftover state in a caller-supplied hash must be cleared before use.
+		shaProof, err := groth16.Prove(ccs.(*cs.R1CS), &pk, w, backend.WithProverHashToFieldFunction(sha256.New()))
+		require.NoError(t, err)
+		dirty := sha256.New()
+		dirty.Write([]byte("stale"))
+		require.NoError(t, groth16.Verify(shaProof, &vk, full[:1], backend.WithVerifierHashToFieldFunction(dirty)))
 	})
 
 	t.Run("plonk", func(t *testing.T) {
@@ -289,6 +304,13 @@ func TestConcurrentVerifyPreservesInputs(t *testing.T) {
 		public := w.Vector().(fr.Vector)[:1]
 		verifyTwice(t, func() error { return plonk.Verify(proof, vk, public) })
 		require.Equal(t, before, storage)
+
+		// Leftover state in a caller-supplied hash must be cleared before use.
+		shaProof, err := plonk.Prove(ccs.(*cs.SparseR1CS), pk, w, backend.WithProverHashToFieldFunction(sha256.New()))
+		require.NoError(t, err)
+		dirty := sha256.New()
+		dirty.Write([]byte("stale"))
+		require.NoError(t, plonk.Verify(shaProof, vk, public, backend.WithVerifierHashToFieldFunction(dirty)))
 	})
 }
 

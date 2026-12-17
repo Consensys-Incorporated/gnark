@@ -75,6 +75,7 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 		extended := make(fr.Vector, len(publicWitness), len(publicWitness)+expectedCommitments)
 		copy(extended, publicWitness)
 		publicWitness = extended
+		opt.HashToFieldFn.Reset()
 	}
 
 	maxNbPublicCommitted := 0
