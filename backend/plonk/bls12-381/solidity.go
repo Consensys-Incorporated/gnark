@@ -27,7 +27,7 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 {{- end }}
 
 /// @title Plonk verifier over BLS12-381.
-/// @dev Requires solc >= 0.8.24 with --evm-version cancun (or later) for mcopy,
+/// @dev Requires solc >= 0.8.25 (or >= 0.8.24 with --evm-version cancun) for mcopy,
 /// and EIP-2537 precompiles (Pectra/Prague) at runtime.
 contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
 

@@ -21,9 +21,9 @@ const (
 	DefaultPragmaVersion = "^0.8.0"
 
 	// DefaultBLS12381PragmaVersion is the default Solidity pragma for BLS12-381
-	// verifiers, which use the Cancun mcopy opcode (solc >= 0.8.24 with
-	// --evm-version cancun or later) and EIP-2537 precompiles.
-	DefaultBLS12381PragmaVersion = "^0.8.24"
+	// verifiers, which use the Cancun mcopy opcode (solc >= 0.8.25 defaults to
+	// Cancun; solc 0.8.24 requires --evm-version cancun) and EIP-2537 precompiles.
+	DefaultBLS12381PragmaVersion = "^0.8.25"
 )
 
 // ExportConfig is the configuration for the prover with the options applied.
@@ -69,8 +69,8 @@ func NewExportConfig(opts ...ExportOption) (ExportConfig, error) {
 
 // WithPragmaVersion changes the pragma version used in the solidity verifier.
 // If not set, the default is [DefaultPragmaVersion] ("^0.8.0"), or
-// [DefaultBLS12381PragmaVersion] ("^0.8.24") for BLS12-381 verifiers (which
-// require solc >= 0.8.24 with --evm-version cancun or later for mcopy).
+// [DefaultBLS12381PragmaVersion] ("^0.8.25") for BLS12-381 verifiers (which
+// require solc >= 0.8.25, or >= 0.8.24 with --evm-version cancun, for mcopy).
 func WithPragmaVersion(version string) ExportOption {
 	return func(cfg *ExportConfig) error {
 		cfg.PragmaVersion = version
