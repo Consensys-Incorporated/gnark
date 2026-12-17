@@ -2,6 +2,7 @@ package solidity_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -10,9 +11,12 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark/backend/groth16"
+	groth16_bls12381 "github.com/consensys/gnark/backend/groth16/bls12-381"
+	groth16_bn254 "github.com/consensys/gnark/backend/groth16/bn254"
 	"github.com/consensys/gnark/backend/plonk"
 	"github.com/consensys/gnark/backend/solidity"
 	"github.com/consensys/gnark/test"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -142,11 +146,15 @@ func TestEmptyConfig(t *testing.T) {
 	if cfg.Functions != "" {
 		t.Error("expected empty functions")
 	}
+	if cfg.IncludeVerifierHash {
+		t.Error("expected IncludeVerifierHash to be false by default")
+	}
 }
 
 func newGroth16Options() []solidity.ExportOption {
 	return []solidity.ExportOption{
 		solidity.WithHashToFieldFunction(sha3.NewLegacyKeccak256()),
+		solidity.WithVerifierHash(),
 		solidity.WithImport(strings.NewReader(`import { B } from "b.sol";`)),
 		solidity.WithImport(strings.NewReader(`import { A } from "a.sol";`)),
 		solidity.WithInterface(strings.NewReader("IVerifier")),
@@ -162,6 +170,7 @@ func newGroth16Options() []solidity.ExportOption {
 
 func newPlonkOptions() []solidity.ExportOption {
 	return []solidity.ExportOption{
+		solidity.WithVerifierHash(),
 		solidity.WithImport(strings.NewReader(`import { B } from "b.sol";`)),
 		solidity.WithImport(strings.NewReader(`import { A } from "a.sol";`)),
 		solidity.WithInterface(strings.NewReader("IVerifier")),
@@ -239,6 +248,100 @@ func TestWriteContractsPlonkOptions(t *testing.T) {
 	}
 }
 
+func TestGroth16ConcurrentExport(t *testing.T) {
+	for _, curve := range []ecc.ID{ecc.BN254, ecc.BLS12_381} {
+		t.Run(curve.String(), func(t *testing.T) {
+			encoded, err := os.ReadFile("testdata/blank_groth16_" + curveShortName(curve) + "_commit.vk")
+			require.NoError(t, err)
+			vk := groth16.NewVerifyingKey(curve)
+			_, err = vk.ReadFrom(bytes.NewReader(encoded))
+			require.NoError(t, err)
+
+			want := vk.Hash()
+			// Hold the first export inside template execution while the second
+			// reads the same key. A temporary sign change would invert its output.
+			r, w := io.Pipe()
+			defer r.Close()
+			go func() { w.CloseWithError(vk.ExportSolidity(w, solidity.WithVerifierHash())) }()
+			var first, second bytes.Buffer
+			_, err = io.CopyN(&first, r, 1)
+			require.NoError(t, err)
+			require.Equal(t, want, vk.Hash())
+			require.NoError(t, vk.ExportSolidity(&second, solidity.WithVerifierHash()))
+			_, err = first.ReadFrom(r)
+			require.NoError(t, err)
+			require.Equal(t, first.Bytes(), second.Bytes())
+			require.Equal(t, want, vk.Hash())
+			require.Contains(t, first.String(), fmt.Sprintf("VERIFIER_HASH = 0x%x;", want))
+
+			var after bytes.Buffer
+			_, err = vk.WriteTo(&after)
+			require.NoError(t, err)
+			require.Equal(t, encoded, after.Bytes())
+		})
+	}
+}
+
+func TestGroth16ExportWithoutPrecompute(t *testing.T) {
+	t.Run("bn254", func(t *testing.T) {
+		encoded, err := os.ReadFile("testdata/blank_groth16_bn254_commit.vk")
+		require.NoError(t, err)
+		var loaded groth16_bn254.VerifyingKey
+		_, err = loaded.ReadFrom(bytes.NewReader(encoded))
+		require.NoError(t, err)
+
+		// Copy only exported fields; unexported gammaNeg/deltaNeg stay zero.
+		var raw groth16_bn254.VerifyingKey
+		raw.G1 = loaded.G1
+		raw.G2.Beta = loaded.G2.Beta
+		raw.G2.Gamma = loaded.G2.Gamma
+		raw.G2.Delta = loaded.G2.Delta
+		raw.CommitmentKeys = loaded.CommitmentKeys
+		raw.PublicAndCommitmentCommitted = loaded.PublicAndCommitmentCommitted
+
+		var want, got bytes.Buffer
+		require.NoError(t, loaded.ExportSolidity(&want, solidity.WithVerifierHash()))
+		require.NoError(t, raw.ExportSolidity(&got, solidity.WithVerifierHash()))
+		require.Equal(t, want.Bytes(), got.Bytes())
+		require.Equal(t, loaded.Hash(), raw.Hash())
+	})
+
+	t.Run("bls12-381", func(t *testing.T) {
+		encoded, err := os.ReadFile("testdata/blank_groth16_bls12381_commit.vk")
+		require.NoError(t, err)
+		var loaded groth16_bls12381.VerifyingKey
+		_, err = loaded.ReadFrom(bytes.NewReader(encoded))
+		require.NoError(t, err)
+
+		// Copy only exported fields; unexported gammaNeg/deltaNeg stay zero.
+		var raw groth16_bls12381.VerifyingKey
+		raw.G1 = loaded.G1
+		raw.G2.Beta = loaded.G2.Beta
+		raw.G2.Gamma = loaded.G2.Gamma
+		raw.G2.Delta = loaded.G2.Delta
+		raw.CommitmentKeys = loaded.CommitmentKeys
+		raw.PublicAndCommitmentCommitted = loaded.PublicAndCommitmentCommitted
+
+		var want, got bytes.Buffer
+		require.NoError(t, loaded.ExportSolidity(&want, solidity.WithVerifierHash()))
+		require.NoError(t, raw.ExportSolidity(&got, solidity.WithVerifierHash()))
+		require.Equal(t, want.Bytes(), got.Bytes())
+		require.Equal(t, loaded.Hash(), raw.Hash())
+	})
+}
+
+// The v1 fixture hashes are independent of the regenerable Solidity snapshots.
+var fixtureHashes = map[string]string{
+	"testdata/blank_groth16_bn254_nocommit.vk":    "92fd29be24d29f66fcd74b05008fffd34006e325ac3b4cbb9a8375b2ed55237d",
+	"testdata/blank_groth16_bn254_commit.vk":      "c522491d3b8f0f65af346e5c062ad74d37eba1cd0bcc1447431f951234c06ad5",
+	"testdata/blank_groth16_bls12381_nocommit.vk": "58cbc89c21f6a20110260d63128bd9788a2846463f2d0b9bd239e27c579378a0",
+	"testdata/blank_groth16_bls12381_commit.vk":   "6c5e7b7b438d018b1caaf8d5f31469ed0d51f2cea99779dd28c204110d95ccc0",
+	"testdata/blank_plonk_bn254_nocommit.vk":      "172a5693f6212e97e111031d1ee9b5f6ca65acd934a49e11f6a353bab9eb75e2",
+	"testdata/blank_plonk_bn254_commit.vk":        "a768b67608f359eae100ac8ed5aa813b3f335d32c5814f8b8fdbcfe6a34ac269",
+	"testdata/blank_plonk_bls12381_nocommit.vk":   "55c82689287380634c685619a7b46e89866576d55c2ff1e3d92aa2960d51f795",
+	"testdata/blank_plonk_bls12381_commit.vk":     "4dd7c49460857ac7569e1d7fdcf0b94ac3cf72ef23f9633e09a1803732bb6cb3",
+}
+
 func TestOutput(t *testing.T) {
 	assert := test.NewAssert(t)
 
@@ -248,12 +351,16 @@ func TestOutput(t *testing.T) {
 	testSnapshot := func(assert *test.Assert, vk interface {
 		io.ReaderFrom
 		solidity.VerifyingKey
+		Hash() [32]byte
 	}, vkFile, blankFile, optionsFile string, optsFn func() []solidity.ExportOption) {
 		vkf, err := os.Open(vkFile)
 		assert.NoError(err)
 		_, err = vk.ReadFrom(vkf)
 		vkf.Close()
 		assert.NoError(err)
+		digest := fmt.Sprintf("%x", vk.Hash())
+		assert.Equal(fixtureHashes[vkFile], digest)
+		constant := "bytes32 public constant VERIFIER_HASH = 0x" + digest + ";"
 		assert.Run(func(assert *test.Assert) {
 			existing, err := os.ReadFile(blankFile)
 			assert.NoError(err)
@@ -261,6 +368,7 @@ func TestOutput(t *testing.T) {
 			err = vk.ExportSolidity(&b)
 			assert.NoError(err)
 			assert.Equal(existing, b.Bytes())
+			assert.NotContains(b.String(), "VERIFIER_HASH")
 		}, "blank")
 		assert.Run(func(assert *test.Assert) {
 			existing, err := os.ReadFile(optionsFile)
@@ -269,7 +377,20 @@ func TestOutput(t *testing.T) {
 			err = vk.ExportSolidity(&b, optsFn()...)
 			assert.NoError(err)
 			assert.Equal(existing, b.Bytes())
+			assert.Contains(b.String(), constant)
 		}, "options")
+		assert.Run(func(assert *test.Assert) {
+			var b strings.Builder
+			assert.NoError(vk.ExportSolidity(&b, solidity.WithVerifierHash()))
+			assert.Contains(b.String(), constant)
+		}, "with-hash")
+		if _, ok := vk.(groth16.VerifyingKey); ok {
+			assert.Run(func(assert *test.Assert) {
+				var b strings.Builder
+				assert.NoError(vk.ExportSolidity(&b, solidity.WithHashToFieldFunction(sha256.New()), solidity.WithVerifierHash()))
+				assert.Contains(b.String(), constant)
+			}, "sha256")
+		}
 	}
 
 	assert.Run(func(assert *test.Assert) {

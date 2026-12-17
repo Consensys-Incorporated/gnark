@@ -76,6 +76,15 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 		close(chDone)
 	}()
 
+	// Earlier commitment hashes can be inputs to later commitments. Append them
+	// to private storage, never to the caller's witness backing array.
+	if expectedCommitments > 0 {
+		extended := make(fr.Vector, len(publicWitness), len(publicWitness)+expectedCommitments)
+		copy(extended, publicWitness)
+		publicWitness = extended
+		opt.HashToFieldFn.Reset()
+	}
+
 	maxNbPublicCommitted := 0
 	for _, s := range vk.PublicAndCommitmentCommitted { // iterate over commitments
 		maxNbPublicCommitted = max(maxNbPublicCommitted, len(s))
@@ -224,10 +233,14 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 		"hashFnName": func() string {
 			return hashFnName
 		},
+		"negG2": func(p curve.G2Affine) curve.G2Affine {
+			p.Neg(&p)
+			return p
+		},
 	}
 
 	if len(vk.PublicAndCommitmentCommitted) == 1 {
-		log.Warn().Msg("exporting solidity verifier only supports `sha256` as `HashToField`. The generated contract may not work for proofs generated with other hash functions.")
+		log.Warn().Str("hashToField", hashFnName).Msg("native Groth16 prover defaults to RFC 9380 hash-to-field; configure it with backend.WithProverHashToFieldFunction (or solidity.WithProverTargetSolidityVerifier for keccak256) to match the Solidity verifier")
 	}
 
 	tmpl, err := template.New("").Funcs(helpers).Parse(solidityTemplate)
@@ -235,27 +248,16 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 		return err
 	}
 
-	// negate Beta, Gamma and Delta, to avoid negating proof elements in the verifier
-	var betaNeg curve.G2Affine
-	betaNeg.Neg(&vk.G2.Beta)
-	beta := vk.G2.Beta
-	vk.G2.Beta = betaNeg
-	vk.G2.Gamma, vk.G2.gammaNeg = vk.G2.gammaNeg, vk.G2.Gamma
-	vk.G2.Delta, vk.G2.deltaNeg = vk.G2.deltaNeg, vk.G2.Delta
-
-	// execute template
-	err = tmpl.Execute(w, struct {
-		Cfg solidity.ExportConfig
-		Vk  VerifyingKey
+	data := struct {
+		Cfg          solidity.ExportConfig
+		Vk           *VerifyingKey
+		VerifierHash [32]byte
 	}{
 		Cfg: cfg,
-		Vk:  *vk,
-	})
-
-	// restore Beta, Gamma and Delta
-	vk.G2.Beta = beta
-	vk.G2.Gamma, vk.G2.gammaNeg = vk.G2.gammaNeg, vk.G2.Gamma
-	vk.G2.Delta, vk.G2.deltaNeg = vk.G2.deltaNeg, vk.G2.Delta
-
-	return err
+		Vk:  vk,
+	}
+	if cfg.IncludeVerifierHash {
+		data.VerifierHash = vk.Hash()
+	}
+	return tmpl.Execute(w, &data)
 }

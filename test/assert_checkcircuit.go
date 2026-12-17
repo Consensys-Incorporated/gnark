@@ -147,11 +147,9 @@ func (assert *Assert) CheckCircuit(circuit frontend.Circuit, opts ...TestingOpti
 
 							if checkSolidity {
 								// check that the proof can be verified by the exported Solidity verifier
-								if _vk, ok := vk.(solidity.VerifyingKey); ok {
-									assert.Run(func(assert *Assert) {
-										assert.solidityVerification(b, curve, _vk, proof, w.public, opt.solidityOpts)
-									}, "solidity")
-								}
+								assert.Run(func(assert *Assert) {
+									assert.solidityVerification(b, curve, vk, proof, w.public, opt.solidityOpts)
+								}, "solidity")
 							}
 
 							// check proof serialization
@@ -291,7 +289,7 @@ func (assert *Assert) parseAssignment(circuit frontend.Circuit, assignment front
 }
 
 type fnSetup func(ccs constraint.ConstraintSystem, curve ecc.ID) (
-	pk, vk any,
+	pk any, vk solidityVerifyingKey,
 	pkBuilder, vkBuilder, proofBuilder func() any,
 	err error)
 type fnProve func(ccs constraint.ConstraintSystem, pk any, fullWitness witness.Witness, opts ...backend.ProverOption) (proof any, err error)
@@ -307,7 +305,7 @@ type tBackend struct {
 var (
 	_groth16 = tBackend{
 		setup: func(ccs constraint.ConstraintSystem, curve ecc.ID) (
-			pk, vk any,
+			pk any, vk solidityVerifyingKey,
 			pkBuilder, vkBuilder, proofBuilder func() any,
 			err error) {
 			pk, vk, err = groth16.Setup(ccs)
@@ -323,7 +321,7 @@ var (
 
 	_plonk = tBackend{
 		setup: func(ccs constraint.ConstraintSystem, curve ecc.ID) (
-			pk, vk any,
+			pk any, vk solidityVerifyingKey,
 			pkBuilder, vkBuilder, proofBuilder func() any,
 			err error) {
 			srs, srsLagrange, err := unsafekzg.NewSRS(ccs)

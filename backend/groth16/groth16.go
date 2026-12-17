@@ -77,11 +77,8 @@ type ProvingKey interface {
 	IsDifferent(any) bool
 }
 
-// VerifyingKey represents a Groth16 VerifyingKey
-//
-// it's underlying implementation is strongly typed with the curve (see gnark/internal/backend)
-//
-// ExportSolidity is implemented for BN254 and will return an error with other curves
+// VerifyingKey represents a curve-specific Groth16 verifying key.
+// ExportSolidity is supported on BN254 and BLS12-381.
 type VerifyingKey interface {
 	CurveID() ecc.ID
 
@@ -97,6 +94,32 @@ type VerifyingKey interface {
 	// verifier contract from the VerifyingKey. This will return an error if not
 	// supported on the CurveID().
 	solidity.VerifyingKey
+
+	// Hash returns SHA-256 of the canonical v1 verifying key, independent of
+	// serialization format and version. It does not validate the key, bind
+	// verifier configuration, or authenticate a contract reporting this hash.
+	//
+	// Concatenate the following fields in order, with no padding or separators:
+	//
+	//	tag, G1.Alpha, G1.Beta, G1.Delta, list(G1.K),
+	//	G2.Beta, G2.Delta, G2.Gamma, list(CommitmentKeys),
+	//	list(list(PublicAndCommitmentCommitted indexes))
+	//
+	// The tag is the ASCII byte list "gnark/vk-hash/v1/groth16/<curve>", with
+	// <curve> one of bn254, bls12_381, bls12_377, bw6_761. Each list starts
+	// with its element count, including the tag and each nested list. Nil and
+	// empty lists are equivalent. Counts and indexes are non-negative
+	// big-endian uint64; Hash panics if any index in
+	// PublicAndCommitmentCommitted is negative.
+	// Each commitment key is G then GSigmaNeg, both G2. G1.Beta and G1.Delta
+	// are included even though verification does not use them. Precomputed
+	// negations and the pairing are excluded.
+	//
+	// Points use gnark-crypto RawBytes: X || Y, each coordinate in canonical
+	// big-endian form (32, 48, 48, 96 bytes per base-field element respectively).
+	// Except on BW6-761, G2 coordinates are A1 || A0. Infinity is all zeros
+	// on BN254 and 0x40 followed by zeros on the other curves.
+	Hash() [32]byte
 
 	// NbPublicWitness returns number of elements expected in the public witness
 	NbPublicWitness() int

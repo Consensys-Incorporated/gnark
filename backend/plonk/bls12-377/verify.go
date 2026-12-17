@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/big"
 	"math/bits"
+	"slices"
 
 	"time"
 
@@ -195,6 +196,9 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 		if cfg.HashToFieldFn.Size() < fr.Bytes {
 			nbBuf = cfg.HashToFieldFn.Size()
 		}
+		if len(vk.CommitmentConstraintIndexes) > 0 {
+			cfg.HashToFieldFn.Reset()
+		}
 		var wPowI, den, lagrange fr.Element
 		for i, cci := range vk.CommitmentConstraintIndexes {
 			cfg.HashToFieldFn.Write(proof.Bsb22Commitments[i].Marshal())
@@ -289,7 +293,8 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 	zh.Neg(&zhZeta)
 
 	var linearizedPolynomialDigest curve.G1Affine
-	points := append(proof.Bsb22Commitments,
+	// Don't use spare capacity in the caller's proof as MSM scratch space.
+	points := append(slices.Clip(proof.Bsb22Commitments),
 		vk.Ql, vk.Qr, vk.Qm, vk.Qo, vk.Qk,
 		vk.S[2], proof.Z,
 		proof.H[0], proof.H[1], proof.H[2],
