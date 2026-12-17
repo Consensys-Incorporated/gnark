@@ -154,11 +154,17 @@ func TestGroth16BLS12381CanonicalInfinity(t *testing.T) {
 			}), tc.name)
 		}
 
-		// Unflagged all-zeros and 0x40 || nonzero must be rejected for A, B, and C.
+		// Unflagged all-zeros and 0x40 OR'd onto a valid non-infinity point must
+		// be rejected for A, B, and C. Setting 0x40 on a valid point catches
+		// blind 0x40 masking (which would recover the valid point and accept).
 		mutate := func(base []byte, off int, val byte) []byte {
 			out := append([]byte(nil), base...)
 			out[off] = val
 			return out
+		}
+		setInfBit := func(base []byte, off int) []byte {
+			require.Zero(t, base[off]&0x40, "expected valid non-infinity point at offset 0x%x", off)
+			return mutate(base, off, base[off]|0x40)
 		}
 		rawC := proofCInf.MarshalSolidity()
 		rawB := proofBInf.MarshalSolidity()
@@ -169,11 +175,11 @@ func TestGroth16BLS12381CanonicalInfinity(t *testing.T) {
 			bytes []byte
 		}{
 			{"C=unflagged-zero", mutate(rawC, 0x120, 0x00)},
-			{"C=flag-with-nonzero", mutate(rawC, 0x17f, 0x01)},
+			{"C=flag-on-valid-point", setInfBit(rawA, 0x120)},
 			{"B=unflagged-zero", mutate(rawB, 0x60, 0x00)},
-			{"B=flag-with-nonzero", mutate(rawB, 0x11f, 0x01)},
+			{"B=flag-on-valid-point", setInfBit(rawC, 0x60)},
 			{"A=unflagged-zero", mutate(rawA, 0x00, 0x00)},
-			{"A=flag-with-nonzero", mutate(rawA, 0x5f, 0x01)},
+			{"A=flag-on-valid-point", setInfBit(rawC, 0x00)},
 		}
 		for _, tc := range invalidCases {
 			err := solcheck.Verify(dir, solcheck.Proof{
@@ -258,14 +264,66 @@ func TestGroth16BLS12381CanonicalInfinity(t *testing.T) {
 			out[off] = val
 			return out
 		}
+		setInfBit := func(base []byte, off int) []byte {
+			require.Zero(t, base[off]&0x40, "expected valid non-infinity point at offset 0x%x", off)
+			return mutate(base, off, base[off]|0x40)
+		}
+
+		// Build a transcript-consistent forged proof with unflagged all-zero
+		// commitment (0^96): if decodeG1 did not reject all-zeros, Pedersen
+		// pairing e(O,-sigma*G2)e(O,G2)=1 and the Groth16 pairing with
+		// cHash=keccak256(0^96) would both succeed.
+		buildProofWithCommitmentBytes := func(dCmt fr_bls12381.Element, pok bls12381.G1Affine, rawCmt []byte) []byte {
+			hf := sha3.NewLegacyKeccak256()
+			hf.Write(rawCmt)
+			var ch fr_bls12381.Element
+			ch.SetBytes(hf.Sum(nil))
+			var lp, r, tVal fr_bls12381.Element
+			lp.Mul(&pubX, &k1).Add(&lp, &k0)
+			tVal.Mul(&ch, &k2)
+			lp.Add(&lp, &tVal).Add(&lp, &dCmt)
+			r.Mul(&alpha, &beta)
+			tVal.Mul(&lp, &gamma)
+			r.Add(&r, &tVal)
+			p := &groth16_bls12381.Proof{
+				Ar:            g1MulBLS12381(g1, r),
+				Bs:            g2,
+				Krs:           bls12381.G1Affine{},
+				Commitments:   []bls12381.G1Affine{g1MulBLS12381(g1, dCmt)},
+				CommitmentPok: pok,
+			}
+			out := p.MarshalSolidity()
+			copy(out[0x180:0x1e0], rawCmt)
+			return out
+		}
+
+		// Valid non-infinity commitment C = G1, PoK = sigma*G1 satisfies
+		// e(G1, -sigma*G2)*e(sigma*G1, G2) = 1.
+		one := fr_bls12381.One()
+		validCmt := g1
+		validPok := g1MulBLS12381(g1, sigma)
+		rawValidCmtProof := buildProofWithCommitmentBytes(one, validPok, validCmt.Marshal())
+		require.NoError(t, solcheck.Verify(dir, solcheck.Proof{
+			Backend:       backend.GROTH16,
+			Curve:         ecc.BLS12_381,
+			Proof:         rawValidCmtProof,
+			PublicInputs:  pubBytes,
+			NbCommitments: 1,
+		}))
+
+		// Transcript-consistent flagged valid commitment: blind 0x40 masking
+		// would strip the flag, pass Pedersen pairing, match cHash, and accept.
+		flaggedValidCmt := setInfBit(validCmt.Marshal(), 0)
+		rawFlaggedValidCmtProof := buildProofWithCommitmentBytes(one, validPok, flaggedValidCmt)
+
 		invalidCases := []struct {
 			name  string
 			bytes []byte
 		}{
-			{"commitment=unflagged-zero", mutate(raw, 0x180, 0x00)},
-			{"commitment=flag-with-nonzero", mutate(raw, 0x1df, 0x01)},
+			{"commitment=unflagged-zero", buildProofWithCommitmentBytes(fr_bls12381.Element{}, bls12381.G1Affine{}, make([]byte, 96))},
+			{"commitment=flag-on-valid-point", rawFlaggedValidCmtProof},
 			{"pok=unflagged-zero", mutate(raw, 0x1e0, 0x00)},
-			{"pok=flag-with-nonzero", mutate(raw, 0x23f, 0x01)},
+			{"pok=flag-on-valid-point", setInfBit(rawValidCmtProof, 0x1e0)},
 		}
 		for _, tc := range invalidCases {
 			err := solcheck.Verify(dir, solcheck.Proof{
@@ -283,7 +341,10 @@ func TestGroth16BLS12381CanonicalInfinity(t *testing.T) {
 // buildSyntheticPlonkBLS12381 builds a valid BLS12-381 PLONK VK and proof
 // using a known KZG trapdoor tau, allowing deterministic testing of infinity
 // points (in proof, VK, and computed linearized digest) and constLin == 0.
-func buildSyntheticPlonkBLS12381(t *testing.T, allInfinityVK bool) (*plonk_bls12381.VerifyingKey, *plonk_bls12381.Proof, fr_bls12381.Vector) {
+// If rawH2Override is non-nil (96 bytes), those raw bytes are bound into the
+// zeta transcript instead of H[2].Marshal() so tests can build
+// transcript-consistent forged proofs (e.g. unflagged all-zeros).
+func buildSyntheticPlonkBLS12381(t *testing.T, allInfinityVK bool, rawH2Override []byte) (*plonk_bls12381.VerifyingKey, *plonk_bls12381.Proof, fr_bls12381.Vector) {
 	t.Helper()
 
 	_, _, g1, _ := bls12381.Generators()
@@ -391,7 +452,11 @@ func buildSyntheticPlonkBLS12381(t *testing.T, allInfinityVK bool) (*plonk_bls12
 	alpha.SetBytes(alphaBytes)
 
 	for i := range proof.H {
-		require.NoError(t, fs.Bind("zeta", proof.H[i].Marshal()))
+		if i == 2 && rawH2Override != nil {
+			require.NoError(t, fs.Bind("zeta", rawH2Override))
+		} else {
+			require.NoError(t, fs.Bind("zeta", proof.H[i].Marshal()))
+		}
 	}
 	zetaBytes, err := fs.ComputeChallenge("zeta")
 	require.NoError(t, err)
@@ -539,7 +604,7 @@ func TestPlonkBLS12381InfinityAndTranscriptParity(t *testing.T) {
 		{"non-infinity-vk-zero-constlin-and-infinity-H2", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			vk, proof, pub := buildSyntheticPlonkBLS12381(t, tc.allInfinityVK)
+			vk, proof, pub := buildSyntheticPlonkBLS12381(t, tc.allInfinityVK, nil)
 			require.NoError(t, plonk_bls12381.Verify(proof, vk, pub))
 
 			var solBuf bytes.Buffer
@@ -564,18 +629,28 @@ func TestPlonkBLS12381InfinityAndTranscriptParity(t *testing.T) {
 				out[off] = val
 				return out
 			}
+			setInfBit := func(base []byte, off int) []byte {
+				require.Zero(t, base[off]&0x40, "expected valid non-infinity point at offset 0x%x", off)
+				return mutate(base, off, base[off]|0x40)
+			}
 
 			if tc.allInfinityVK {
-				// L_COM is at offset 0x00 (96 bytes), Bsb22Commitments[0] is at the end (offset 0x520).
+				// L_COM is at offset 0x00, BatchedProof.H at 0x360, ZShiftedOpening.H at 0x3c0,
+				// and Bsb22Commitments[0] at the end (offset 0x440).
+				// Checking for "error ec operation" distinguishes store_point_calldata's
+				// revert from a Fiat-Shamir mismatch returning false. Setting 0x40 on the
+				// valid non-infinity opening proofs (which only enter the batching challenge
+				// random) catches blind 0x40 masking, which would recover the valid points
+				// and pass verification.
 				bsbOff := len(raw) - 0x60
 				for _, bad := range []struct {
 					name  string
 					bytes []byte
 				}{
 					{"L=unflagged-zero", mutate(raw, 0x00, 0x00)},
-					{"L=flag-with-nonzero", mutate(raw, 0x5f, 0x01)},
 					{"Bsb=unflagged-zero", mutate(raw, bsbOff, 0x00)},
-					{"Bsb=flag-with-nonzero", mutate(raw, bsbOff+0x5f, 0x01)},
+					{"BatchOpening=flag-on-valid-point", setInfBit(raw, 0x360)},
+					{"ShiftedOpening=flag-on-valid-point", setInfBit(raw, 0x3c0)},
 				} {
 					err := solcheck.Verify(dir, solcheck.Proof{
 						Backend:      backend.PLONK,
@@ -583,19 +658,27 @@ func TestPlonkBLS12381InfinityAndTranscriptParity(t *testing.T) {
 						Proof:        bad.bytes,
 						PublicInputs: pubBytes,
 					})
-					require.Error(t, err, "expected invalid proof %s to fail", bad.name)
+					require.ErrorContains(t, err, "error ec operation", "expected %s to revert in store_point_calldata", bad.name)
 				}
 			} else {
-				// H_2_COM is at offset 0x240 (after L, R, O, H0, H1 = 5*0x60 = 0x1e0, wait: check layout!)
 				// Layout: L(0x00), R(0x60), O(0xc0), H0(0x120), H1(0x180), H2(0x1e0).
+				// Build a transcript-consistent proof whose zeta transcript hashes
+				// unflagged 0^96 for H[2]: without the all-zeros guard in
+				// store_point_calldata, the contract would accept this forged proof.
 				h2Off := 0x1e0
 				require.Equal(t, byte(0x40), raw[h2Off], "expected H[2] at offset 0x1e0 to start with 0x40")
+
+				_, forgedH2Proof, _ := buildSyntheticPlonkBLS12381(t, false, make([]byte, 96))
+				forgedRaw := forgedH2Proof.MarshalSolidity()
+				forgedRaw[h2Off] = 0x00
+
 				for _, bad := range []struct {
 					name  string
 					bytes []byte
 				}{
-					{"H2=unflagged-zero", mutate(raw, h2Off, 0x00)},
-					{"H2=flag-with-nonzero", mutate(raw, h2Off+0x5f, 0x01)},
+					{"H2=transcript-consistent-unflagged-zero", forgedRaw},
+					{"BatchOpening=flag-on-valid-point", setInfBit(raw, 0x360)},
+					{"ShiftedOpening=flag-on-valid-point", setInfBit(raw, 0x3c0)},
 				} {
 					err := solcheck.Verify(dir, solcheck.Proof{
 						Backend:      backend.PLONK,
@@ -603,7 +686,7 @@ func TestPlonkBLS12381InfinityAndTranscriptParity(t *testing.T) {
 						Proof:        bad.bytes,
 						PublicInputs: pubBytes,
 					})
-					require.Error(t, err, "expected invalid proof %s to fail", bad.name)
+					require.ErrorContains(t, err, "error ec operation", "expected %s to revert in store_point_calldata", bad.name)
 				}
 			}
 		})
