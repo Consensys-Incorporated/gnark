@@ -32,11 +32,13 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 /// @title Groth16 verifier template.
 /// @notice Supports verifying Groth16 proofs over BLS12-381 using EIP-2537 precompiles.
 contract Verifier{{ .Cfg.InterfaceDeclaration }} {
+    {{- if gt $numPublic 0 }}
 
     /// Some of the provided public input values are larger than the field modulus.
     /// @dev Public input elements are not automatically reduced, as this is can be
     /// a dangerous source of bugs.
     error PublicInputNotInField();
+    {{- end }}
 
     /// The proof is invalid.
     /// @dev This can mean that provided Groth16 proof points are not on their
@@ -144,9 +146,13 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
 {{- end }}
 
     /// Compute the public input linear combination.
+    {{- if gt $numPublic 0 }}
     /// @notice Uses BLS12-381 G1 MSM precompile (EIP-2537) for efficient computation.
     /// @notice Computes the multi-scalar-multiplication of the public input
     /// elements and the verification key including the constant term.
+    {{- else }}
+    /// @notice Returns the constant verification key term when there are no public inputs.
+    {{- end }}
     {{- if gt $numWitness 0 }}
     /// @param input The public inputs. These are elements of the scalar field Fr.
     {{- end }}
@@ -234,8 +240,12 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     {{- end }}
 
     /// Verify an uncompressed Groth16 proof.
+    {{- if gt $numPublic 0 }}
     /// @notice Reverts with InvalidProof if the proof is invalid or
     /// with PublicInputNotInField the public input is not reduced.
+    {{- else }}
+    /// @notice Reverts with InvalidProof if the proof is invalid.
+    {{- end }}
     /// @notice There is no return value. If the function does not revert, the
     /// proof was successfully verified.
     /// @param proof the serialized proof, containing Ar (96 bytes G1), Bs (192 bytes G2),

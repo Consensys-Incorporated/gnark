@@ -30,11 +30,13 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 /// MarshalSolidity(). A view function is provided to compress proofs.
 /// @notice See <https://2π.com/23/bn254-compression> for further explanation.
 contract Verifier{{ .Cfg.InterfaceDeclaration }} {
+    {{- if gt $numPublic 0 }}
 
     /// Some of the provided public input values are larger than the field modulus.
     /// @dev Public input elements are not automatically reduced, as this is can be
     /// a dangerous source of bugs.
     error PublicInputNotInField();
+    {{- end }}
 
     /// The proof is invalid.
     /// @dev This can mean that provided Groth16 proof points are not on their
@@ -405,9 +407,13 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     }
 
     /// Compute the public input linear combination.
+    {{- if gt $numPublic 0 }}
     /// @notice Reverts with PublicInputNotInField if the input is not in the field.
     /// @notice Computes the multi-scalar-multiplication of the public input
     /// elements and the verification key including the constant term.
+    {{- else }}
+    /// @notice Returns the constant verification key term when there are no public inputs.
+    {{- end }}
     {{- if gt $numWitness 0 }}
     /// @param input The public inputs. These are elements of the scalar field Fr.
     {{- end }}
@@ -558,8 +564,12 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     }
 
     /// Verify a Groth16 proof with compressed points.
+    {{- if gt $numPublic 0 }}
     /// @notice Reverts with InvalidProof if the proof is invalid or
     /// with PublicInputNotInField the public input is not reduced.
+    {{- else }}
+    /// @notice Reverts with InvalidProof if the proof is invalid.
+    {{- end }}
     /// @notice There is no return value. If the function does not revert, the
     /// proof was successfully verified.
     /// @param compressedProof the points (A, B, C) in compressed format
@@ -728,8 +738,12 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     }
 
     /// Verify an uncompressed Groth16 proof.
+    {{- if gt $numPublic 0 }}
     /// @notice Reverts with InvalidProof if the proof is invalid or
     /// with PublicInputNotInField the public input is not reduced.
+    {{- else }}
+    /// @notice Reverts with InvalidProof if the proof is invalid.
+    {{- end }}
     /// @notice There is no return value. If the function does not revert, the
     /// proof was successfully verified.
     /// @param proof the serialized proof, containing the points (A, B, C) in EIP-197 format
