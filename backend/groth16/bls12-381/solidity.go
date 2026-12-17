@@ -16,6 +16,22 @@ import (
 // G1 points in EIP-2537 format: 128 bytes (x: 64 bytes padded, y: 64 bytes padded)
 // G2 points in EIP-2537 format: 256 bytes (4 × 64 bytes padded coordinates)
 const solidityTemplate = `
+{{- define "decodeG1" }}
+            function decodeG1(dst, src) -> ok {
+                let w0 := calldataload(src)
+                let w1 := calldataload(add(src, 0x20))
+                let w2 := calldataload(add(src, 0x40))
+                let rest := or(w1, w2)
+                ok := iszero(iszero(or(w0, rest)))
+                if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
+                    w0 := 0
+                }
+                mstore(dst, shr(128, w0))
+                mstore(add(dst, 0x20), or(shl(128, w0), shr(128, w1)))
+                mstore(add(dst, 0x40), shr(128, shl(128, w1)))
+                mstore(add(dst, 0x60), w2)
+            }
+{{- end }}
 {{- $numPublic := sub (len .Vk.G1.K) 1 }}
 {{- $numCommitments := len .Vk.PublicAndCommitmentCommitted }}
 {{- $numWitness := sub $numPublic $numCommitments }}
@@ -257,20 +273,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         // and reject unflagged all-zeros, while leaving raw calldata untouched for hashing.
         bool commitmentValid = true;
         assembly ("memory-safe") {
-            function decodeG1(dst, src) -> ok {
-                let w0 := calldataload(src)
-                let w1 := calldataload(add(src, 0x20))
-                let w2 := calldataload(add(src, 0x40))
-                let rest := or(w1, w2)
-                ok := iszero(iszero(or(w0, rest)))
-                if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
-                    w0 := 0
-                }
-                mstore(dst, shr(128, w0))
-                mstore(add(dst, 0x20), or(shl(128, w0), shr(128, w1)))
-                mstore(add(dst, 0x40), shr(128, shl(128, w1)))
-                mstore(add(dst, 0x60), w2)
-            }
+            {{- template "decodeG1" }}
             {{- range $i := intRange $numCommitments }}
             // Commitment {{$i}}: decode canonical 96-byte G1 from calldata into 128-byte EIP-2537 slot
             commitmentValid := and(commitmentValid, decodeG1(add(commitments, {{ hex (mul $i 0x80) }}), add(proof.offset, {{ hex (sum 0x180 (mul $i 0x60)) }})))
@@ -318,20 +321,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         // Verify Pedersen commitments
         bool success;
         assembly ("memory-safe") {
-            function decodeG1(dst, src) -> ok {
-                let w0 := calldataload(src)
-                let w1 := calldataload(add(src, 0x20))
-                let w2 := calldataload(add(src, 0x40))
-                let rest := or(w1, w2)
-                ok := iszero(iszero(or(w0, rest)))
-                if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
-                    w0 := 0
-                }
-                mstore(dst, shr(128, w0))
-                mstore(add(dst, 0x20), or(shl(128, w0), shr(128, w1)))
-                mstore(add(dst, 0x40), shr(128, shl(128, w1)))
-                mstore(add(dst, 0x60), w2)
-            }
+            {{- template "decodeG1" }}
 
             let f := mload(0x40)
 
@@ -388,20 +378,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         bool success;
         {{- end }}
         assembly ("memory-safe") {
-            function decodeG1(dst, src) -> ok {
-                let w0 := calldataload(src)
-                let w1 := calldataload(add(src, 0x20))
-                let w2 := calldataload(add(src, 0x40))
-                let rest := or(w1, w2)
-                ok := iszero(iszero(or(w0, rest)))
-                if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
-                    w0 := 0
-                }
-                mstore(dst, shr(128, w0))
-                mstore(add(dst, 0x20), or(shl(128, w0), shr(128, w1)))
-                mstore(add(dst, 0x40), shr(128, shl(128, w1)))
-                mstore(add(dst, 0x60), w2)
-            }
+            {{- template "decodeG1" }}
             function decodeG2(dst, src) -> ok {
                 // gnark-crypto serializes G2 as (X.A1, X.A0, Y.A1, Y.A0);
                 // EIP-2537 expects (X.A0, X.A1, Y.A0, Y.A1). Check canonical
