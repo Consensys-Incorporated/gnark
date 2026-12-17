@@ -1,6 +1,7 @@
 package gkr_keccakf
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"testing"
 
@@ -12,27 +13,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// layouts names the layouts for subtests and sub-benchmarks.
+var layouts = []struct {
+	name   string
+	layout layout
+}{
+	{"threeLevelRounds", threeLevelRounds},
+	{"twoLevelRounds", twoLevelRounds},
+}
+
+// randomStates returns nbInstances states of random lanes.
+func randomStates(rng *rand.Rand, nbInstances int) [][25]uint64 {
+	states := make([][25]uint64, nbInstances)
+	for i := range states {
+		for lane := range states[i] {
+			states[i][lane] = rng.Uint64()
+		}
+	}
+	return states
+}
+
 // TestProveVerify proves and verifies 2² random permutations in each layout over KoalaBear E6,
 // and checks the circuit's limbs against the input lanes and keccakref's output lanes, and its
 // booleanity outputs against zero.
 func TestProveVerify(t *testing.T) {
 	const logNbInstances = 2
 
-	rng := rand.New(rand.NewPCG(1, 2))
-	states := make([][25]uint64, 1<<logNbInstances)
-	for i := range states {
-		for lane := range states[i] {
-			states[i][lane] = rng.Uint64()
-		}
-	}
+	states := randomStates(rand.New(rand.NewPCG(1, 2)), 1<<logNbInstances)
 
-	for _, tc := range []struct {
-		name   string
-		layout layout
-	}{
-		{"threeLevelRounds", threeLevelRounds},
-		{"twoLevelRounds", twoLevelRounds},
-	} {
+	for _, tc := range layouts {
 		t.Run(tc.name, func(t *testing.T) {
 			k := cachedKeccakF(t, tc.layout)
 			assignment := Assignment[gkrkoalabear.WireAssignment](k, states)
@@ -62,5 +71,24 @@ func TestProveVerify(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, verifierClaims.Check(assignment))
 		})
+	}
+}
+
+// BenchmarkProve proves 2¹⁰, 2¹² and 2¹⁴ random permutations in each layout over KoalaBear E6.
+func BenchmarkProve(b *testing.B) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for _, tc := range layouts {
+		k := cachedKeccakF(b, tc.layout)
+		for _, logNbInstances := range []int{10, 12, 14} {
+			states := randomStates(rng, 1<<logNbInstances)
+			b.Run(fmt.Sprintf("%s/2^%d", tc.name, logNbInstances), func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					assignment := Assignment[gkrkoalabear.WireAssignment](k, states)
+					_, _, err := gkrkoalabear.Prove(k.Circuit, k.Schedule, assignment, poseidon2.NewHasher())
+					require.NoError(b, err)
+				}
+			})
+		}
 	}
 }
