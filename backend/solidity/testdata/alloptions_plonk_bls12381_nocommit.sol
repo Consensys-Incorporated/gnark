@@ -719,10 +719,12 @@ contract PlonkVerifier is IVerifier {
         mstore(add(folded_digests, 0x2e0), mulmod(random, zeta_omega, R_MOD))
         add_msm(folded_digests, 0x280, folded_digests)
 
-        // Both openings passed the preceding subgroup-checking MSM.
+        // Both openings passed the preceding subgroup-checking MSM; add_msm only
+        // overwrote [folded_digests .. +0x100), so reuse their decoded slots via
+        // overlap-safe mcopy.
         let folded_quotients := add(mPtr, 0x180)
-        store_point_calldata(folded_quotients, add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X))
-        store_point_calldata(add(folded_quotients, 0x80), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X))
+        mcopy(folded_quotients, add(folded_digests, 0x1c0), 0x80)
+        mcopy(add(folded_quotients, 0x80), add(folded_digests, 0x260), 0x80)
         mstore(add(folded_quotients, 0x100), random)
         add_msm(folded_quotients, 0xa0, folded_quotients)
       
