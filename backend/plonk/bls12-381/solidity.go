@@ -461,28 +461,28 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         // 32-byte mstore writes overlap at 48-byte boundaries, so we write:
         //   Pass 1: X_hi, Y_hi, X_lo per point (Y_hi before X_lo so X_lo overwrites Y_hi's padding)
         //   Pass 2: Y_lo per point (deferred because each point's X_hi zeros the previous Y_lo tail)
-        // Finally, "gamma" label and infinity flag fixups.
+        // Identity VK points emit 0x40<<120 as X_hi directly (matching Marshal()).
 
-        // --- Pass 1: X_hi, Y_hi, X_lo per point ---
+        // --- Pass 1: X_hi, Y_hi per point ---
         {{ $offset = 0x10 }}
-        mstore(add(mPtr, {{ hex $offset }}), VK_S1_COM_X_hi) {{ $offset = add $offset 0x30}}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity (index .Vk.S 0) }}0x40000000000000000000000000000000{{ else }}VK_S1_COM_X_hi{{ end }}) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_S1_COM_Y_hi) {{ $offset = add $offset 0x30}}
-        mstore(add(mPtr, {{ hex $offset }}), VK_S2_COM_X_hi) {{ $offset = add $offset 0x30}}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity (index .Vk.S 1) }}0x40000000000000000000000000000000{{ else }}VK_S2_COM_X_hi{{ end }}) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_S2_COM_Y_hi) {{ $offset = add $offset 0x30}}
-        mstore(add(mPtr, {{ hex $offset }}), VK_S3_COM_X_hi) {{ $offset = add $offset 0x30}}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity (index .Vk.S 2) }}0x40000000000000000000000000000000{{ else }}VK_S3_COM_X_hi{{ end }}) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_S3_COM_Y_hi) {{ $offset = add $offset 0x30}}
-        mstore(add(mPtr, {{ hex $offset }}), VK_QL_COM_X_hi) {{ $offset = add $offset 0x30}}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity .Vk.Ql }}0x40000000000000000000000000000000{{ else }}VK_QL_COM_X_hi{{ end }}) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_QL_COM_Y_hi) {{ $offset = add $offset 0x30}}
-        mstore(add(mPtr, {{ hex $offset }}), VK_QR_COM_X_hi) {{ $offset = add $offset 0x30}}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity .Vk.Qr }}0x40000000000000000000000000000000{{ else }}VK_QR_COM_X_hi{{ end }}) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_QR_COM_Y_hi) {{ $offset = add $offset 0x30}}
-        mstore(add(mPtr, {{ hex $offset }}), VK_QM_COM_X_hi) {{ $offset = add $offset 0x30}}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity .Vk.Qm }}0x40000000000000000000000000000000{{ else }}VK_QM_COM_X_hi{{ end }}) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_QM_COM_Y_hi) {{ $offset = add $offset 0x30}}
-        mstore(add(mPtr, {{ hex $offset }}), VK_QO_COM_X_hi) {{ $offset = add $offset 0x30}}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity .Vk.Qo }}0x40000000000000000000000000000000{{ else }}VK_QO_COM_X_hi{{ end }}) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_QO_COM_Y_hi) {{ $offset = add $offset 0x30}}
-        mstore(add(mPtr, {{ hex $offset }}), VK_QK_COM_X_hi) {{ $offset = add $offset 0x30}}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity .Vk.Qk }}0x40000000000000000000000000000000{{ else }}VK_QK_COM_X_hi{{ end }}) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_QK_COM_Y_hi) {{ $offset = add $offset 0x30}}
         {{ range $index, $element := .Vk.CommitmentConstraintIndexes}}
-        mstore(add(mPtr, {{ hex $offset }}), VK_QCP_{{ $index }}_X_hi) {{ $offset = add $offset 0x30}}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity (index $.Vk.Qcp $index) }}0x40000000000000000000000000000000{{ else }}VK_QCP_{{ $index }}_X_hi{{ end }}) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_QCP_{{ $index }}_Y_hi) {{ $offset = add $offset 0x30}}
         {{ end }}
         mstore(mPtr, FS_GAMMA) // "gamma"
@@ -507,43 +507,6 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         mstore(add(mPtr, {{ hex $offset }}), VK_QCP_{{ $index }}_X_lo) {{ $offset = add $offset 0x30}}
         mstore(add(mPtr, {{ hex $offset }}), VK_QCP_{{ $index }}_Y_lo) {{ $offset = add $offset 0x30}}
         {{ end }}
-
-        {{- if or (g1IsInfinity (index .Vk.S 0)) (g1IsInfinity (index .Vk.S 1)) (g1IsInfinity (index .Vk.S 2)) (g1IsInfinity .Vk.Ql) (g1IsInfinity .Vk.Qr) (g1IsInfinity .Vk.Qm) (g1IsInfinity .Vk.Qo) (g1IsInfinity .Vk.Qk) }}
-
-        // --- Infinity flag fixups ---
-        // Marshal() sets 0x40 in the first byte of X for identity points.
-        // The VK constants use raw coordinates (0 for infinity), so we patch here.
-        {{- end }}
-        {{- $infOff := 0x20 }}
-        {{- if g1IsInfinity (index .Vk.S 0) }}
-        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
-        {{- end }}{{ $infOff = add $infOff 0x60 }}
-        {{- if g1IsInfinity (index .Vk.S 1) }}
-        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
-        {{- end }}{{ $infOff = add $infOff 0x60 }}
-        {{- if g1IsInfinity (index .Vk.S 2) }}
-        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
-        {{- end }}{{ $infOff = add $infOff 0x60 }}
-        {{- if g1IsInfinity .Vk.Ql }}
-        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
-        {{- end }}{{ $infOff = add $infOff 0x60 }}
-        {{- if g1IsInfinity .Vk.Qr }}
-        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
-        {{- end }}{{ $infOff = add $infOff 0x60 }}
-        {{- if g1IsInfinity .Vk.Qm }}
-        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
-        {{- end }}{{ $infOff = add $infOff 0x60 }}
-        {{- if g1IsInfinity .Vk.Qo }}
-        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
-        {{- end }}{{ $infOff = add $infOff 0x60 }}
-        {{- if g1IsInfinity .Vk.Qk }}
-        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
-        {{- end }}{{ $infOff = add $infOff 0x60 }}
-        {{- range $index, $element := .Vk.CommitmentConstraintIndexes }}
-        {{- if g1IsInfinity (index $.Vk.Qcp $index) }}
-        mstore8(add(mPtr, {{ hex $infOff }}), 0x40)
-        {{- end }}{{ $infOff = add $infOff 0x60 }}
-        {{- end }}
 
         // public inputs
         let _mPtr := add(mPtr, {{ hex (add 0x20 (mul (add 8 (len .Vk.CommitmentConstraintIndexes)) 0x60)) }})
@@ -931,7 +894,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         // ζ to ensure that the prover cannot control the random number.
         // Note: adding the other point ζω is not needed, as ω is known beforehand.
         {{ $offset = 0 }}
-        mcopy(mPtr, add(state, STATE_FOLDED_DIGESTS), 0x80){{ $offset = add $offset 0x60 }}
+        mcopy(mPtr, add(state, STATE_FOLDED_DIGESTS), 0x80){{ $offset = add $offset 0x80 }}
         calldatacopy(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X), 0x60){{ $offset = add $offset 0x60 }}
         calldatacopy(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_GRAND_PRODUCT_COMMITMENT_X), 0x60){{ $offset = add $offset 0x60 }}
         calldatacopy(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X), 0x60){{ $offset = add $offset 0x60 }}
@@ -959,10 +922,12 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         mstore(add(folded_digests, 0x2e0), mulmod(random, zeta_omega, R_MOD))
         add_msm(folded_digests, 0x280, folded_digests)
 
-        // Both openings passed the preceding subgroup-checking MSM.
+        // Both openings passed the preceding subgroup-checking MSM; add_msm only
+        // overwrote [folded_digests .. +0x100), so reuse their decoded slots via
+        // overlap-safe mcopy.
         let folded_quotients := add(mPtr, 0x180)
-        store_point_calldata(folded_quotients, add(aproof, PROOF_BATCH_OPENING_AT_ZETA_X))
-        store_point_calldata(add(folded_quotients, 0x80), add(aproof, PROOF_OPENING_AT_ZETA_OMEGA_X))
+        mcopy(folded_quotients, add(folded_digests, 0x1c0), 0x80)
+        mcopy(add(folded_quotients, 0x80), add(folded_digests, 0x260), 0x80)
         mstore(add(folded_quotients, 0x100), random)
         add_msm(folded_quotients, 0xa0, folded_quotients)
       
@@ -1054,12 +1019,12 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         let mPtr := add(mload(0x40), STATE_LAST_MEM)
 
         {{ $offset = 0x1b0 }}
-        mstore(add(mPtr, {{ hex $offset }}), VK_S1_COM_X_hi){{ $offset = add $offset 0x30 }}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity (index .Vk.S 0) }}0x40000000000000000000000000000000{{ else }}VK_S1_COM_X_hi{{ end }}){{ $offset = add $offset 0x30 }}
         mstore(add(mPtr, {{ hex $offset }}), VK_S1_COM_Y_hi){{ $offset = add $offset 0x30 }}
-        mstore(add(mPtr, {{ hex $offset }}), VK_S2_COM_X_hi){{ $offset = add $offset 0x30 }}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity (index .Vk.S 1) }}0x40000000000000000000000000000000{{ else }}VK_S2_COM_X_hi{{ end }}){{ $offset = add $offset 0x30 }}
         mstore(add(mPtr, {{ hex $offset }}), VK_S2_COM_Y_hi){{ $offset = add $offset 0x30 }}
         {{- range $index, $element := .Vk.CommitmentConstraintIndexes }}
-        mstore(add(mPtr, {{ hex $offset }}), VK_QCP_{{ $index }}_X_hi){{ $offset = add $offset 0x30 }}
+        mstore(add(mPtr, {{ hex $offset }}), {{ if g1IsInfinity (index $.Vk.Qcp $index) }}0x40000000000000000000000000000000{{ else }}VK_QCP_{{ $index }}_X_hi{{ end }}){{ $offset = add $offset 0x30 }}
         mstore(add(mPtr, {{ hex $offset }}), VK_QCP_{{ $index }}_Y_hi){{ $offset = add $offset 0x30 }}
         {{ end -}}
         {{ $offset = 0x1d0 }}
@@ -1076,8 +1041,14 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         {{ $offset = 0 }}
         mstore(mPtr, FS_GAMMA_KZG) // "gamma" {{ $offset = add $offset 0x20 }}
         mstore(add(mPtr, {{ hex $offset }}), mload(add(state, STATE_ZETA))){{ $offset = add $offset 0x20 }}
+        {{- $linOff := $offset }}
         mcopy(add(mPtr, {{ hex $offset }}), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x10)), 0x30){{ $offset = add $offset 0x30 }}
         mcopy(add(mPtr, {{ hex $offset }}), add(state, add(STATE_LINEARISED_POLYNOMIAL, 0x50)), 0x30){{ $offset = add $offset 0x30 }}
+        // Restore canonical 0x40 infinity flag for the computed linearized digest.
+        let lin := add(state, STATE_LINEARISED_POLYNOMIAL)
+        if iszero(or(or(mload(lin), mload(add(lin, 0x20))), or(mload(add(lin, 0x40)), mload(add(lin, 0x60))))) {
+          mstore8(add(mPtr, {{ hex $linOff }}), 0x40)
+        }
         calldatacopy(add(mPtr, {{ hex $offset }}), add(aproof, PROOF_L_COM_X), 0x120)
         
         {{ $offset = $tmp }}
@@ -1221,16 +1192,26 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         if iszero(and(ok, eq(returndatasize(), 0x80))) { error_ec_op() }
       }
 
-      /// @notice stores a point at dst, from src. The point in src is stored
-      /// as [x || y] where x and y are on 0x30 bytes, and in dst the point is stored
-      /// as [x || y] where x and y are on 0x40 bytes, the top 0x10 bytes being 0.
+      /// @notice decodes a canonical 96-byte uncompressed G1 point from calldata
+      /// into a 128-byte EIP-2537 slot at dst. Translates exact gnark infinity
+      /// (0x40 || 0^95) to EIP-2537 all-zeros and rejects unflagged all-zeros.
       /// @param dst destination pointer storing the new point
       /// @param src source pointer (calldata)
       function store_point_calldata(dst, src) {
-        mstore(dst, 0x00)
-        calldatacopy(add(dst, 0x10), src, 0x30)
-        mstore(add(dst, 0x40), 0x00)
-        calldatacopy(add(dst, 0x50), add(src, 0x30), 0x30)
+        let w0 := calldataload(src)
+        let w1 := calldataload(add(src, 0x20))
+        let w2 := calldataload(add(src, 0x40))
+        let rest := or(w1, w2)
+        if iszero(or(w0, rest)) {
+          error_ec_op()
+        }
+        if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
+          w0 := 0
+        }
+        mstore(dst, shr(128, w0))
+        mstore(add(dst, 0x20), or(shl(128, w0), shr(128, w1)))
+        mstore(add(dst, 0x40), shr(128, shl(128, w1)))
+        mstore(add(dst, 0x60), w2)
       }
       
       /// @param dst destination pointer storing the new point
@@ -1294,7 +1275,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         s2 := mload(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0))
         s2 := sub(R_MOD, s2)
         s1 := addmod(s1, s2, R_MOD)
-        s1 := sub(R_MOD, s1)
+        s1 := mod(sub(R_MOD, s1), R_MOD)
 
         mstore(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA), s1)
       }
