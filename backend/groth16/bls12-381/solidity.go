@@ -32,6 +32,12 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 /// @title Groth16 verifier template.
 /// @notice Supports verifying Groth16 proofs over BLS12-381 using EIP-2537 precompiles.
 contract Verifier{{ .Cfg.InterfaceDeclaration }} {
+    {{- if .Cfg.IncludeVerifierHash }}
+
+    /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+    /// @dev Identifies the verifying key only, not verifier bytecode or export options (e.g. hash-to-field).
+    bytes32 public constant VERIFIER_HASH = 0x{{ printf "%x" .VerifierHash }};
+    {{- end }}
 
     /// Some of the provided public input values are larger than the field modulus.
     /// @dev Public input elements are not automatically reduced, as this is can be

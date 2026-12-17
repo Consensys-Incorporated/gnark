@@ -23,6 +23,10 @@ import { B } from "b.sol";
 
 contract PlonkVerifier is IVerifier {
 
+  /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+  /// @dev Identifies the verifying key only, not verifier bytecode or export options.
+  bytes32 public constant VERIFIER_HASH = 0xa768b67608f359eae100ac8ed5aa813b3f335d32c5814f8b8fdbcfe6a34ac269;
+
   uint256 private constant R_MOD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
   uint256 private constant R_MOD_MINUS_ONE = 21888242871839275222246405745257275088548364400416034343698204186575808495616;
   uint256 private constant P_MOD = 21888242871839275222246405745257275088696311157297823662689037894645226208583;

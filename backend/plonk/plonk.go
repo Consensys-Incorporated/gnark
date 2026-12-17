@@ -69,9 +69,8 @@ type ProvingKey interface {
 	VerifyingKey() interface{}
 }
 
-// VerifyingKey represents a plonk VerifyingKey
-//
-// it's underlying implementation is strongly typed with the curve (see gnark/internal/backend)
+// VerifyingKey represents a curve-specific PLONK verifying key.
+// ExportSolidity is supported on BN254 and BLS12-381.
 type VerifyingKey interface {
 	io.WriterTo
 	io.ReaderFrom
@@ -85,6 +84,31 @@ type VerifyingKey interface {
 	// verifier contract from the VerifyingKey. This will return an error if not
 	// supported on the CurveID().
 	solidity.VerifyingKey
+
+	// Hash returns SHA-256 of the canonical v1 verifying key, independent of
+	// serialization format and version. It does not validate the key or its
+	// precomputations, bind verifier configuration, or authenticate a contract
+	// reporting this hash.
+	//
+	// Concatenate the following fields in order, with no padding or separators:
+	//
+	//	tag, Size, SizeInv, Generator, NbPublicVariables, CosetShift,
+	//	S[0], S[1], S[2], Ql, Qr, Qm, Qo, Qk, list(Qcp),
+	//	list(CommitmentConstraintIndexes), Kzg.G1, Kzg.G2[0], Kzg.G2[1]
+	//
+	// The tag is the ASCII byte list "gnark/vk-hash/v1/plonk/<curve>", with
+	// <curve> one of bn254, bls12_381, bls12_377, bw6_761. Each list starts
+	// with its element count, including the tag. Nil and empty lists are
+	// equivalent. Counts, Size, NbPublicVariables and indexes are big-endian
+	// uint64. SizeInv, Generator and CosetShift use canonical big-endian
+	// fr.Element.Bytes (32 bytes, or 48 on BW6-761). Kzg.Lines is excluded.
+	//
+	// S and Q commitments are G1 points. Points use gnark-crypto RawBytes:
+	// X || Y, each coordinate in canonical big-endian form (32, 48, 48, 96 bytes
+	// per base-field element respectively). Except on BW6-761, G2 coordinates
+	// are A1 || A0. Infinity is all zeros on BN254 and 0x40 followed by zeros
+	// on the other curves.
+	Hash() [32]byte
 }
 
 // Setup prepares the public data associated to a circuit + public inputs.

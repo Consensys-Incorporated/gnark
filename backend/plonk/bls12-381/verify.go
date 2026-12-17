@@ -458,11 +458,16 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 		return fmt.Errorf("setting hash to field function is not supported for PLONK Solidity export. Hash function is hardcoded to RFC9380")
 	}
 
-	return t.Execute(w, struct {
-		Cfg solidity.ExportConfig
-		Vk  VerifyingKey
+	data := struct {
+		Cfg          solidity.ExportConfig
+		Vk           VerifyingKey
+		VerifierHash [32]byte
 	}{
 		Cfg: cfg,
 		Vk:  *vk,
-	})
+	}
+	if cfg.IncludeVerifierHash {
+		data.VerifierHash = data.Vk.Hash()
+	}
+	return t.Execute(w, &data)
 }

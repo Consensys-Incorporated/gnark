@@ -196,6 +196,8 @@ func main() {
 
 			entries = []bavard.Entry{
 				{File: filepath.Join(groth16Dir, "verify.go"), Templates: []string{"groth16/groth16.verify.go.tmpl", importCurve}},
+				{File: filepath.Join(groth16Dir, "hash.go"), Templates: []string{"groth16/groth16.hash.go.tmpl", importCurve}},
+				{File: filepath.Join(groth16Dir, "hash_test.go"), Templates: []string{"groth16/tests/hash.go.tmpl", importCurve}},
 				{File: filepath.Join(groth16Dir, "prove.go"), Templates: []string{"groth16/groth16.prove.go.tmpl", importCurve}},
 				{File: filepath.Join(groth16Dir, "setup.go"), Templates: []string{"groth16/groth16.setup.go.tmpl", importCurve}},
 				{File: filepath.Join(groth16Dir, "marshal.go"), Templates: []string{"groth16/groth16.marshal.go.tmpl", importCurve}},
@@ -229,6 +231,8 @@ func main() {
 			// plonk
 			entries = []bavard.Entry{
 				{File: filepath.Join(plonkDir, "verify.go"), Templates: []string{"plonk/plonk.verify.go.tmpl", importCurve}},
+				{File: filepath.Join(plonkDir, "hash.go"), Templates: []string{"plonk/plonk.hash.go.tmpl", importCurve}},
+				{File: filepath.Join(plonkDir, "hash_test.go"), Templates: []string{"plonk/tests/hash.go.tmpl", importCurve}},
 				{File: filepath.Join(plonkDir, "prove.go"), Templates: []string{"plonk/plonk.prove.go.tmpl", importCurve}},
 				{File: filepath.Join(plonkDir, "setup.go"), Templates: []string{"plonk/plonk.setup.go.tmpl", importCurve}},
 				{File: filepath.Join(plonkDir, "marshal.go"), Templates: []string{"plonk/plonk.marshal.go.tmpl", importCurve}},
