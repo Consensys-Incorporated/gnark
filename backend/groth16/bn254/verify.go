@@ -229,7 +229,7 @@ func (vk *VerifyingKey) ExportSolidity(w io.Writer, exportOpts ...solidity.Expor
 	}
 
 	if len(vk.PublicAndCommitmentCommitted) == 1 {
-		log.Warn().Str("hashToField", hashFnName).Msg("the prover must use the same hash-to-field function as the Solidity verifier")
+		log.Warn().Str("hashToField", hashFnName).Msg("native Groth16 prover defaults to RFC 9380 hash-to-field; configure it with backend.WithProverHashToFieldFunction (or solidity.WithProverTargetSolidityVerifier for keccak256) to match the Solidity verifier")
 	}
 
 	tmpl, err := template.New("").Funcs(helpers).Parse(solidityTemplate)
