@@ -46,6 +46,12 @@ func yIncrementHint(_ *big.Int, inputs []*big.Int, outputs []*big.Int) error {
 		y2.Square(&y)
 		rhs.Add(&y2, &b17)
 
+		// Only cubes have cube roots: skip the two in three values that are not
+		// by their cubic residue symbol, which is cheaper than the
+		// exponentiation in Cbrt (0, the cube of 0, has symbol -1).
+		if rhs.CubicResidueSymbol() > 0 {
+			continue
+		}
 		var x fp.Element
 		if x.Cbrt(&rhs) == nil {
 			continue
