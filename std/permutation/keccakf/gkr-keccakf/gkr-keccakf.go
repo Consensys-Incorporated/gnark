@@ -32,14 +32,6 @@ type KeccakF struct {
 	OutLimbs   [25][4]gkr.Variable           // OutLimbs[l][i] is bits 16i to 16i+15 of output lane l as an integer, exported
 }
 
-// layout selects how the steps of a round are assigned to levels.
-type layout int
-
-const (
-	threeLevelRounds layout = iota // three levels per round: C, then θ, then χ with ι
-	twoLevelRounds                 // two levels per round: D, then θ, χ and ι composed
-)
-
 const nbRounds = 24
 
 // roundConstants holds RC_r, the 64-bit constant that ι adds to lane 0 in round r.
@@ -63,10 +55,6 @@ var rotations = [25]int{
 
 // New builds the circuit and compiles it for field, whose characteristic must not be 2.
 func New(field gkr.Field) (*KeccakF, error) {
-	return newKeccakF(field, threeLevelRounds)
-}
-
-func newKeccakF(field gkr.Field, l layout) (*KeccakF, error) {
 	api := gkrapi.New()
 	var k KeccakF
 
@@ -83,12 +71,7 @@ func newKeccakF(field gkr.Field, l layout) (*KeccakF, error) {
 
 	state := k.In
 	for r := range nbRounds {
-		switch l {
-		case threeLevelRounds:
-			state = threeLevelRound(api, state, r)
-		case twoLevelRounds:
-			state = twoLevelRound(api, state, r)
-		}
+		state = threeLevelRound(api, state, r)
 	}
 
 	for lane := range state {
@@ -262,42 +245,6 @@ func threeLevelRound(api *gkrapi.API, a [25][64]gkr.Variable, r int) [25][64]gkr
 	return out
 }
 
-// twoLevelRound returns the output of round r on the state a, in two levels: the values
-// D[x, z] = C[x-1, z] ⊕ C[x+1, z-1] of θ, and the composition of θ, χ and ι.
-func twoLevelRound(api *gkrapi.API, a [25][64]gkr.Variable, r int) [25][64]gkr.Variable {
-	var d [5][64]gkr.Variable
-	for x := range d {
-		for z := range d[x] {
-			inputs := make([]gkr.Variable, 0, 10)
-			for y := range 5 {
-				inputs = append(inputs, a[(x+4)%5+5*y][z])
-			}
-			for y := range 5 {
-				inputs = append(inputs, a[(x+1)%5+5*y][(z+63)%64])
-			}
-			d[x][z] = api.Gate(xorGate, inputs...)
-		}
-	}
-
-	var out [25][64]gkr.Variable
-	for lane := range out {
-		x, y := lane%5, lane/5
-		for z := range out[lane] {
-			inputs := make([]gkr.Variable, 0, 6)
-			for i := range 3 {
-				src, bit := bSource((x+i)%5, y, z)
-				inputs = append(inputs, a[src][bit], d[src%5][bit])
-			}
-			gate := thetaChiGate
-			if flipped(r, lane, z) {
-				gate = thetaChiNotGate
-			}
-			out[lane][z] = api.Gate(gate, inputs...)
-		}
-	}
-	return out
-}
-
 // xor returns a ⊕ b = a + b - 2ab.
 func xor(api gkr.GateAPI, a, b frontend.Variable) frontend.Variable {
 	return api.Sub(api.Add(a, b), api.Mul(a, b, 2))
@@ -325,16 +272,6 @@ func chiGate(api gkr.GateAPI, x ...frontend.Variable) frontend.Variable {
 // chiNotGate computes the negation of chiGate.
 func chiNotGate(api gkr.GateAPI, x ...frontend.Variable) frontend.Variable {
 	return api.Sub(1, chiGate(api, x...))
-}
-
-// thetaChiGate computes χ on the bits x[2i] ⊕ x[2i+1] of B, for i = 0, 1, 2.
-func thetaChiGate(api gkr.GateAPI, x ...frontend.Variable) frontend.Variable {
-	return chi(api, xor(api, x[0], x[1]), xor(api, x[2], x[3]), xor(api, x[4], x[5]))
-}
-
-// thetaChiNotGate computes the negation of thetaChiGate.
-func thetaChiNotGate(api gkr.GateAPI, x ...frontend.Variable) frontend.Variable {
-	return api.Sub(1, thetaChiGate(api, x...))
 }
 
 // booleanityGate computes b(1 - b), which is zero exactly when b is a bit.
