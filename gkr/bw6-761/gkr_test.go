@@ -78,7 +78,7 @@ func TestPoseidon2(t *testing.T) {
 // the proof being rebuilt by DeserializeProof from the elements of its Flatten, and checks that
 // tampering with the proof is rejected.
 func TestEndToEndPoseidon2(t *testing.T) {
-	const nbInstances = 16
+	const nbInstances = 1 << 9
 
 	api := gkrapi.New()
 	x := api.NewInput()
