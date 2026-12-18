@@ -1,10 +1,12 @@
 
 // SPDX-License-Identifier: MIT
 
-pragma solidity ^0.8.0;
+pragma solidity ^0.8.25;
 
 /// @title Groth16 verifier template.
 /// @notice Supports verifying Groth16 proofs over BLS12-381 using EIP-2537 precompiles.
+/// @dev Requires solc >= 0.8.25 (or >= 0.8.24 with --evm-version cancun) for mcopy,
+/// and EIP-2537 precompiles (Pectra/Prague) at runtime.
 contract Verifier {
 
     /// Some of the provided public input values are larger than the field modulus.
@@ -20,6 +22,7 @@ contract Verifier {
 
     // Addresses of precompiles
     uint256 constant PRECOMPILE_MODEXP = 0x05;
+    uint256 constant PRECOMPILE_BLS12_G1ADD = 0x0b;
     uint256 constant PRECOMPILE_BLS12_G1MSM = 0x0c;
     uint256 constant PRECOMPILE_BLS12_PAIR = 0x0f;
 
@@ -91,44 +94,45 @@ contract Verifier {
     /// @return y_lo The low part of the Y coordinate.
     function publicInputMSM(uint256[3] calldata input)
     internal view returns (uint256 x_hi, uint256 x_lo, uint256 y_hi, uint256 y_lo) {
-        // BLS12_G1MSM input: k elements of (G1_point[128 bytes] + scalar[32 bytes]) = k * 160 bytes
-        // Output: one G1 point (128 bytes)
+        // The addition buffer holds the fixed point followed by the result of the MSM.
         bool success = true;
         assembly ("memory-safe") {
             let f := mload(0x40)
-            let s
-            // Element 0: CONSTANT with scalar 1
             mstore(f, CONSTANT_X_HI)
             mstore(add(f, 0x20), CONSTANT_X_LO)
             mstore(add(f, 0x40), CONSTANT_Y_HI)
             mstore(add(f, 0x60), CONSTANT_Y_LO)
-            mstore(add(f, 0x80), 1)
-            // Element 1: PUB_0
-            mstore(add(f, 0xa0), PUB_0_X_HI)
-            mstore(add(f, 0xc0), PUB_0_X_LO)
-            mstore(add(f, 0xe0), PUB_0_Y_HI)
-            mstore(add(f, 0x100), PUB_0_Y_LO)
+            let terms := add(f, 0x80)
+            let s
+            // Element 0: PUB_0
+            mstore(add(terms, 0x0), PUB_0_X_HI)
+            mstore(add(terms, 0x20), PUB_0_X_LO)
+            mstore(add(terms, 0x40), PUB_0_Y_HI)
+            mstore(add(terms, 0x60), PUB_0_Y_LO)
             s := calldataload(input)
-            mstore(add(f, 0x120), s)
+            mstore(add(terms, 0x80), s)
             success := and(success, lt(s, R))
-            // Element 2: PUB_1
-            mstore(add(f, 0x140), PUB_1_X_HI)
-            mstore(add(f, 0x160), PUB_1_X_LO)
-            mstore(add(f, 0x180), PUB_1_Y_HI)
-            mstore(add(f, 0x1a0), PUB_1_Y_LO)
+            // Element 1: PUB_1
+            mstore(add(terms, 0xa0), PUB_1_X_HI)
+            mstore(add(terms, 0xc0), PUB_1_X_LO)
+            mstore(add(terms, 0xe0), PUB_1_Y_HI)
+            mstore(add(terms, 0x100), PUB_1_Y_LO)
             s := calldataload(add(input, 0x20))
-            mstore(add(f, 0x1c0), s)
+            mstore(add(terms, 0x120), s)
             success := and(success, lt(s, R))
-            // Element 3: PUB_2
-            mstore(add(f, 0x1e0), PUB_2_X_HI)
-            mstore(add(f, 0x200), PUB_2_X_LO)
-            mstore(add(f, 0x220), PUB_2_Y_HI)
-            mstore(add(f, 0x240), PUB_2_Y_LO)
+            // Element 2: PUB_2
+            mstore(add(terms, 0x140), PUB_2_X_HI)
+            mstore(add(terms, 0x160), PUB_2_X_LO)
+            mstore(add(terms, 0x180), PUB_2_Y_HI)
+            mstore(add(terms, 0x1a0), PUB_2_Y_LO)
             s := calldataload(add(input, 0x40))
-            mstore(add(f, 0x260), s)
+            mstore(add(terms, 0x1c0), s)
             success := and(success, lt(s, R))
 
-            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1MSM, f, 0x280, f, 0x80))
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1MSM, terms, 0x1e0, terms, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1ADD, f, 0x100, f, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
 
             x_hi := mload(f)
             x_lo := mload(add(f, 0x20))
@@ -164,35 +168,60 @@ contract Verifier {
         // Pairing input: 4 pairs × (G1[128] + G2[256]) = 4 × 384 = 1536 bytes
         bool success;
         assembly ("memory-safe") {
+            function decodeG1(dst, src) -> ok {
+                let w0 := calldataload(src)
+                let w1 := calldataload(add(src, 0x20))
+                let w2 := calldataload(add(src, 0x40))
+                let rest := or(w1, w2)
+                ok := iszero(iszero(or(w0, rest)))
+                if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
+                    w0 := 0
+                }
+                mstore(dst, shr(128, w0))
+                mstore(add(dst, 0x20), or(shl(128, w0), shr(128, w1)))
+                mstore(add(dst, 0x40), shr(128, shl(128, w1)))
+                mstore(add(dst, 0x60), w2)
+            }
+            function decodeG2(dst, src) -> ok {
+                // gnark-crypto serializes G2 as (X.A1, X.A0, Y.A1, Y.A0);
+                // EIP-2537 expects (X.A0, X.A1, Y.A0, Y.A1). Check canonical
+                // infinity (0x40 || 0^191) and reject unflagged all-zeros before reordering.
+                let w0 := calldataload(src)
+                let w1 := calldataload(add(src, 0x20))
+                let w2 := calldataload(add(src, 0x40))
+                let w3 := calldataload(add(src, 0x60))
+                let w4 := calldataload(add(src, 0x80))
+                let w5 := calldataload(add(src, 0xa0))
+                let rest := or(or(w1, w2), or(w3, or(w4, w5)))
+                ok := iszero(iszero(or(w0, rest)))
+                if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
+                    w0 := 0
+                }
+                // X.A0
+                mstore(dst, shr(128, shl(128, w1)))
+                mstore(add(dst, 0x20), w2)
+                // X.A1
+                mstore(add(dst, 0x40), shr(128, w0))
+                mstore(add(dst, 0x60), or(shl(128, w0), shr(128, w1)))
+                // Y.A0
+                mstore(add(dst, 0x80), shr(128, shl(128, w4)))
+                mstore(add(dst, 0xa0), w5)
+                // Y.A1
+                mstore(add(dst, 0xc0), shr(128, w3))
+                mstore(add(dst, 0xe0), or(shl(128, w3), shr(128, w4)))
+            }
+
             let f := mload(0x40)
 
             // Pair 0: e(A, B)
             // A (G1): 96 bytes at proof offset 0x00
-            mstore(f, 0)
-            calldatacopy(add(f, 0x10), proof.offset, 0x30)
-            mstore(add(f, 0x40), 0)
-            calldatacopy(add(f, 0x50), add(proof.offset, 0x30), 0x30)
+            success := decodeG1(f, proof.offset)
             // B (G2): 192 bytes at proof offset 0x60
-            // gnark-crypto serializes G2 as (A1, A0, A1, A0) but EIP-2537 expects (A0, A1, A0, A1)
-            // X.A0 (at proof offset 0x90, 2nd component in gnark-crypto serialization)
-            mstore(add(f, 0x80), 0)
-            calldatacopy(add(f, 0x90), add(proof.offset, 0x90), 0x30)
-            // X.A1 (at proof offset 0x60, 1st component in gnark-crypto serialization)
-            mstore(add(f, 0xc0), 0)
-            calldatacopy(add(f, 0xd0), add(proof.offset, 0x60), 0x30)
-            // Y.A0 (at proof offset 0xf0, 4th component in gnark-crypto serialization)
-            mstore(add(f, 0x100), 0)
-            calldatacopy(add(f, 0x110), add(proof.offset, 0xf0), 0x30)
-            // Y.A1 (at proof offset 0xc0, 3rd component in gnark-crypto serialization)
-            mstore(add(f, 0x140), 0)
-            calldatacopy(add(f, 0x150), add(proof.offset, 0xc0), 0x30)
+            success := and(success, decodeG2(add(f, 0x80), add(proof.offset, 0x60)))
 
             // Pair 1: e(C, -δ)
             // C (G1): 96 bytes at proof offset 0x120
-            mstore(add(f, 0x180), 0)
-            calldatacopy(add(f, 0x190), add(proof.offset, 0x120), 0x30)
-            mstore(add(f, 0x1c0), 0)
-            calldatacopy(add(f, 0x1d0), add(proof.offset, 0x150), 0x30)
+            success := and(success, decodeG1(add(f, 0x180), add(proof.offset, 0x120)))
             // -δ (constant G2)
             mstore(add(f, 0x200), DELTA_NEG_X_0_HI)
             mstore(add(f, 0x220), DELTA_NEG_X_0_LO)
@@ -232,8 +261,10 @@ contract Verifier {
             mstore(add(f, 0x5e0), GAMMA_NEG_Y_1_LO)
 
             // BLS12_PAIR: 4 pairs × 384 bytes = 1536 bytes
-            success := staticcall(gas(), PRECOMPILE_BLS12_PAIR, f, 0x600, f, 0x20)
-            success := and(success, mload(f))
+            if success {
+                success := staticcall(gas(), PRECOMPILE_BLS12_PAIR, f, 0x600, f, 0x20)
+                success := and(success, and(eq(returndatasize(), 0x20), eq(mload(f), 1)))
+            }
         }
         if (!success) {
             // Either proof or verification key invalid.

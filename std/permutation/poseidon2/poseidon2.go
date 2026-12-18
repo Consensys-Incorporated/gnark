@@ -523,6 +523,11 @@ func (h *Permutation) permutationWidth2(input []frontend.Variable) error {
 	return nil
 }
 
+// Width returns the state width (number of field elements) of the permutation.
+func (h *Permutation) Width() int {
+	return h.params.Width
+}
+
 // Compress applies the permutation on left and right and returns the right lane
 // of the result. Panics if the permutation instance is not initialized with a
 // width of 2.

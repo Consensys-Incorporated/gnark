@@ -179,25 +179,8 @@ func (f *Field[T]) IsZero(a *Element[T]) frontend.Variable {
 	// in the native field. However, as the widths of the limbs are restricted,
 	// then we can ensure in most cases that no overflows happen.
 
-	// as ca is already reduced, then every limb overflow is already 0. Only
-	// every addition adds a bit to the overflow.
-	var res0 frontend.Variable
-	totalOverflow := len(ca.Limbs) - 1
-	if totalOverflow > int(f.maxOverflow()) {
-		// the sums of limbs would overflow the native field. Use the first
-		// approach instead.
-		res0 = f.api.IsZero(ca.Limbs[0])
-		for i := 1; i < len(ca.Limbs); i++ {
-			res0 = f.api.Mul(res0, f.api.IsZero(ca.Limbs[i]))
-		}
-	} else {
-		// default case, limbs sum does not overflow the native field
-		limbSum := ca.Limbs[0]
-		for i := 1; i < len(ca.Limbs); i++ {
-			limbSum = f.api.Add(limbSum, ca.Limbs[i])
-		}
-		res0 = f.api.IsZero(limbSum)
-	}
+	// as ca is already reduced, then every limb overflow is already 0.
+	res0 := f.isZeroLimbs(ca)
 	// however, for checking if the element is p, we can not use the
 	// optimization as we may have underflows. So we have to check every limb
 	// individually.
@@ -206,6 +189,35 @@ func (f *Field[T]) IsZero(a *Element[T]) frontend.Variable {
 		resP = f.api.Mul(resP, f.api.IsZero(f.api.Sub(p.Limbs[i], ca.Limbs[i])))
 	}
 	return f.api.Or(res0, resP)
+}
+
+// isZeroLimbs returns a boolean indicating whether the integer represented by
+// the limbs of a is zero (as opposed to zero modulo the emulation modulus).
+// Caller must ensure a has zero overflow.
+func (f *Field[T]) isZeroLimbs(a *Element[T]) frontend.Variable {
+	if a.isStrictZero() {
+		return 1
+	}
+	f.enforceWidthConditional(a)
+	if v, ok := f.constantValue(a); ok {
+		if v.Sign() == 0 {
+			return 1
+		}
+		return 0
+	}
+	if len(a.Limbs)-1 > int(f.maxOverflow()) {
+		// the sum of limbs could overflow the native field; check per limb.
+		res := f.api.IsZero(a.Limbs[0])
+		for i := 1; i < len(a.Limbs); i++ {
+			res = f.api.Mul(res, f.api.IsZero(a.Limbs[i]))
+		}
+		return res
+	}
+	limbSum := a.Limbs[0]
+	for i := 1; i < len(a.Limbs); i++ {
+		limbSum = f.api.Add(limbSum, a.Limbs[i])
+	}
+	return f.api.IsZero(limbSum)
 }
 
 // AssertIsDifferent asserts that a and b are different.

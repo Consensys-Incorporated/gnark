@@ -10,15 +10,26 @@ import (
 	"golang.org/x/crypto/sha3"
 )
 
-// ExportOption defines option for altering the behavior of the prover in
-// Prove, ReadAndProve and IsSolved methods. See the descriptions of functions
-// returning instances of this type for implemented options.
+// ExportOption customizes a generated Solidity verifier.
 type ExportOption func(*ExportConfig) error
 
-// ExportConfig is the configuration for the prover with the options applied.
+const (
+	// DefaultPragmaVersion is the default Solidity pragma emitted when
+	// [WithPragmaVersion] is not passed.
+	DefaultPragmaVersion = "^0.8.0"
+
+	// DefaultBLS12381PragmaVersion is the default Solidity pragma for BLS12-381
+	// verifiers, which use the Cancun mcopy opcode (solc >= 0.8.25 defaults to
+	// Cancun; solc 0.8.24 requires --evm-version cancun) and EIP-2537 precompiles.
+	DefaultBLS12381PragmaVersion = "^0.8.25"
+)
+
+// ExportConfig is the configuration for Solidity export with the options applied.
 type ExportConfig struct {
 	PragmaVersion string
 	HashToFieldFn hash.Hash
+	// IncludeVerifierHash emits the public bytes32 VERIFIER_HASH constant.
+	IncludeVerifierHash bool
 	// Imports contains additional import statements to include in the generated contract.
 	// Each key is an import statement (without semicolon), sorted by key for deterministic output.
 	Imports map[string]struct{}
@@ -37,7 +48,7 @@ type ExportConfig struct {
 func NewExportConfig(opts ...ExportOption) (ExportConfig, error) {
 	config := ExportConfig{
 		// we set default pragma version to 0.8.0+ to avoid needing to sync Solidity CI all the time
-		PragmaVersion: "^0.8.0",
+		PragmaVersion: DefaultPragmaVersion,
 	}
 	for _, option := range opts {
 		if err := option(&config); err != nil {
@@ -48,9 +59,24 @@ func NewExportConfig(opts ...ExportOption) (ExportConfig, error) {
 }
 
 // WithPragmaVersion changes the pragma version used in the solidity verifier.
+// If not set, the default is [DefaultPragmaVersion] ("^0.8.0"), or
+// [DefaultBLS12381PragmaVersion] ("^0.8.25") for BLS12-381 verifiers (which
+// require solc >= 0.8.25, or >= 0.8.24 with --evm-version cancun, for mcopy).
 func WithPragmaVersion(version string) ExportOption {
 	return func(cfg *ExportConfig) error {
 		cfg.PragmaVersion = version
+		return nil
+	}
+}
+
+// WithVerifierHash includes a public bytes32 VERIFIER_HASH constant set to the
+// verifying key's Hash. The hash identifies only the verifying key: different
+// export options (including [WithHashToFieldFunction]) or verifier
+// implementations can yield the same value. A registry must trust the contract
+// separately; the constant does not authenticate its bytecode.
+func WithVerifierHash() ExportOption {
+	return func(cfg *ExportConfig) error {
+		cfg.IncludeVerifierHash = true
 		return nil
 	}
 }
@@ -59,6 +85,9 @@ func WithPragmaVersion(version string) ExportOption {
 // bytes to field. If not set then the default hash function based on RFC 9380
 // is used. Used mainly for compatibility between different systems and
 // efficient recursion.
+//
+// The passed [hash.Hash] instance is reset and read during export, so the
+// returned option must not be shared across concurrent exports.
 func WithHashToFieldFunction(hFunc hash.Hash) ExportOption {
 	return func(cfg *ExportConfig) error {
 		cfg.HashToFieldFn = hFunc
@@ -202,8 +231,12 @@ func WithProverTargetSolidityVerifier(bid backend.ID) backend.ProverOption {
 	switch bid {
 	case backend.GROTH16:
 		// Solidity verifier does not support standard hash-to-field function.
-		// Choose efficient one.
-		return backend.WithProverHashToFieldFunction(sha3.NewLegacyKeccak256())
+		// Choose efficient one, allocating a fresh instance per config so a
+		// saved option can be reused concurrently.
+		return func(cfg *backend.ProverConfig) error {
+			cfg.HashToFieldFn = sha3.NewLegacyKeccak256()
+			return nil
+		}
 	case backend.PLONK:
 		// default hash function works for PLONK. We just have to return a no-op option
 		return func(*backend.ProverConfig) error {
@@ -224,8 +257,12 @@ func WithVerifierTargetSolidityVerifier(bid backend.ID) backend.VerifierOption {
 	switch bid {
 	case backend.GROTH16:
 		// Solidity verifier does not support standard hash-to-field function.
-		// Choose efficient one.
-		return backend.WithVerifierHashToFieldFunction(sha3.NewLegacyKeccak256())
+		// Choose efficient one, allocating a fresh instance per config so a
+		// saved option can be reused concurrently.
+		return func(cfg *backend.VerifierConfig) error {
+			cfg.HashToFieldFn = sha3.NewLegacyKeccak256()
+			return nil
+		}
 	case backend.PLONK:
 		// default hash function works for PLONK. We just have to return a no-op option
 		return func(*backend.VerifierConfig) error {

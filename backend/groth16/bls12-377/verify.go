@@ -69,6 +69,15 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 		close(chDone)
 	}()
 
+	// Earlier commitment hashes can be inputs to later commitments. Append them
+	// to private storage, never to the caller's witness backing array.
+	if expectedCommitments > 0 {
+		extended := make(fr.Vector, len(publicWitness), len(publicWitness)+expectedCommitments)
+		copy(extended, publicWitness)
+		publicWitness = extended
+		opt.HashToFieldFn.Reset()
+	}
+
 	maxNbPublicCommitted := 0
 	for _, s := range vk.PublicAndCommitmentCommitted { // iterate over commitments
 		maxNbPublicCommitted = max(maxNbPublicCommitted, len(s))

@@ -30,11 +30,19 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 /// MarshalSolidity(). A view function is provided to compress proofs.
 /// @notice See <https://2π.com/23/bn254-compression> for further explanation.
 contract Verifier{{ .Cfg.InterfaceDeclaration }} {
+    {{- if .Cfg.IncludeVerifierHash }}
+
+    /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+    /// @dev Identifies the verifying key only, not verifier bytecode or export options (e.g. hash-to-field).
+    bytes32 public constant VERIFIER_HASH = 0x{{ printf "%x" .VerifierHash }};
+    {{- end }}
+    {{- if gt $numPublic 0 }}
 
     /// Some of the provided public input values are larger than the field modulus.
     /// @dev Public input elements are not automatically reduced, as this is can be
     /// a dangerous source of bugs.
     error PublicInputNotInField();
+    {{- end }}
 
     /// The proof is invalid.
     /// @dev This can mean that provided Groth16 proof points are not on their
@@ -85,22 +93,25 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     uint256 constant ALPHA_Y = {{ (fpstr .Vk.G1.Alpha.Y) }};
 
     // Groth16 beta point in G2 in powers of i
-    uint256 constant BETA_NEG_X_0 = {{ (fpstr .Vk.G2.Beta.X.A0) }};
-    uint256 constant BETA_NEG_X_1 = {{ (fpstr .Vk.G2.Beta.X.A1) }};
-    uint256 constant BETA_NEG_Y_0 = {{ (fpstr .Vk.G2.Beta.Y.A0) }};
-    uint256 constant BETA_NEG_Y_1 = {{ (fpstr .Vk.G2.Beta.Y.A1) }};
+    {{- $betaNeg := negG2 .Vk.G2.Beta }}
+    uint256 constant BETA_NEG_X_0 = {{ (fpstr $betaNeg.X.A0) }};
+    uint256 constant BETA_NEG_X_1 = {{ (fpstr $betaNeg.X.A1) }};
+    uint256 constant BETA_NEG_Y_0 = {{ (fpstr $betaNeg.Y.A0) }};
+    uint256 constant BETA_NEG_Y_1 = {{ (fpstr $betaNeg.Y.A1) }};
 
     // Groth16 gamma point in G2 in powers of i
-    uint256 constant GAMMA_NEG_X_0 = {{ (fpstr .Vk.G2.Gamma.X.A0) }};
-    uint256 constant GAMMA_NEG_X_1 = {{ (fpstr .Vk.G2.Gamma.X.A1) }};
-    uint256 constant GAMMA_NEG_Y_0 = {{ (fpstr .Vk.G2.Gamma.Y.A0) }};
-    uint256 constant GAMMA_NEG_Y_1 = {{ (fpstr .Vk.G2.Gamma.Y.A1) }};
+    {{- $gammaNeg := negG2 .Vk.G2.Gamma }}
+    uint256 constant GAMMA_NEG_X_0 = {{ (fpstr $gammaNeg.X.A0) }};
+    uint256 constant GAMMA_NEG_X_1 = {{ (fpstr $gammaNeg.X.A1) }};
+    uint256 constant GAMMA_NEG_Y_0 = {{ (fpstr $gammaNeg.Y.A0) }};
+    uint256 constant GAMMA_NEG_Y_1 = {{ (fpstr $gammaNeg.Y.A1) }};
 
     // Groth16 delta point in G2 in powers of i
-    uint256 constant DELTA_NEG_X_0 = {{ (fpstr .Vk.G2.Delta.X.A0) }};
-    uint256 constant DELTA_NEG_X_1 = {{ (fpstr .Vk.G2.Delta.X.A1) }};
-    uint256 constant DELTA_NEG_Y_0 = {{ (fpstr .Vk.G2.Delta.Y.A0) }};
-    uint256 constant DELTA_NEG_Y_1 = {{ (fpstr .Vk.G2.Delta.Y.A1) }};
+    {{- $deltaNeg := negG2 .Vk.G2.Delta }}
+    uint256 constant DELTA_NEG_X_0 = {{ (fpstr $deltaNeg.X.A0) }};
+    uint256 constant DELTA_NEG_X_1 = {{ (fpstr $deltaNeg.X.A1) }};
+    uint256 constant DELTA_NEG_Y_0 = {{ (fpstr $deltaNeg.Y.A0) }};
+    uint256 constant DELTA_NEG_Y_1 = {{ (fpstr $deltaNeg.Y.A1) }};
 
     {{- if gt $numCommitments 0 }}
     // Pedersen G point in G2 in powers of i
@@ -405,21 +416,35 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     }
 
     /// Compute the public input linear combination.
+    {{- if gt $numPublic 0 }}
     /// @notice Reverts with PublicInputNotInField if the input is not in the field.
     /// @notice Computes the multi-scalar-multiplication of the public input
     /// elements and the verification key including the constant term.
+    {{- else }}
+    /// @notice Returns the constant verification key term when there are no public inputs.
+    {{- end }}
+    {{- if gt $numWitness 0 }}
     /// @param input The public inputs. These are elements of the scalar field Fr.
+    {{- end }}
     {{- if gt $numCommitments 0 }}
     /// @param publicCommitments public inputs generated from pedersen commitments.
     /// @param commitments The Pedersen commitments from the proof.
     {{- end }}
     /// @return x The X coordinate of the resulting G1 point.
     /// @return y The Y coordinate of the resulting G1 point.
+    {{- if eq $numPublic 0 }}
+    function publicInputMSM()
+    internal pure returns (uint256 x, uint256 y) {
+        return (CONSTANT_X, CONSTANT_Y);
+    }
+    {{- else }}
     {{- if eq $numCommitments 0 }}
     function publicInputMSM(uint256[{{$numWitness}}] calldata input)
     {{- else }}
     function publicInputMSM(
+        {{- if gt $numWitness 0 }}
         uint256[{{$numWitness}}] calldata input,
+        {{- end }}
         uint256[{{$numCommitments}}] memory publicCommitments,
         uint256[{{mul 2 $numCommitments}}] memory commitments
     )
@@ -452,10 +477,12 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             {{- range $i := intRange $numPublic }}
             mstore(g, PUB_{{$i}}_X)
             mstore(add(g, 0x20), PUB_{{$i}}_Y)
+            {{- if lt $i $numWitness }}
             {{- if eq $i 0 }}
             s :=  calldataload(input)
-            {{- else if lt $i $numWitness }}
+            {{- else }}
             s :=  calldataload(add(input, {{mul $i 0x20}}))
+            {{- end }}
             {{- else if eq $i $numWitness }}
             s := mload(publicCommitments)
             {{- else}}
@@ -476,6 +503,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             revert PublicInputNotInField();
         }
     }
+    {{- end }}
 
     /// Compress a proof.
     /// @notice Will revert with InvalidProof if the curve points are invalid,
@@ -545,8 +573,12 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     }
 
     /// Verify a Groth16 proof with compressed points.
+    {{- if gt $numPublic 0 }}
     /// @notice Reverts with InvalidProof if the proof is invalid or
     /// with PublicInputNotInField the public input is not reduced.
+    {{- else }}
+    /// @notice Reverts with InvalidProof if the proof is invalid.
+    {{- end }}
     /// @notice There is no return value. If the function does not revert, the
     /// proof was successfully verified.
     /// @param compressedProof the points (A, B, C) in compressed format
@@ -555,15 +587,19 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     /// @param compressedCommitments compressed Pedersen commitments from the proof.
     /// @param compressedCommitmentPok compressed proof of knowledge for the Pedersen commitments.
     {{- end }}
+    {{- if gt $numWitness 0 }}
     /// @param input the public input field elements in the scalar field Fr.
     /// Elements must be reduced.
+    {{- end }}
     function verifyCompressedProof(
-        uint256[4] calldata compressedProof,
-        {{- if gt $numCommitments 0}}
+        uint256[4] calldata compressedProof
+        {{- if gt $numCommitments 0}},
         uint256[{{$numCommitments}}] calldata compressedCommitments,
-        uint256 compressedCommitmentPok,
+        uint256 compressedCommitmentPok
         {{- end }}
+        {{- if gt $numWitness 0 }},
         uint256[{{$numWitness}}] calldata input
+        {{- end }}
     ) public view {
         {{- if gt $numCommitments 0 }}
         uint256[{{$numCommitments}}] memory publicCommitments;
@@ -649,10 +685,16 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             (uint256 Bx0, uint256 Bx1, uint256 By0, uint256 By1) = decompress_g2(compressedProof[2], compressedProof[1]);
             (uint256 Cx, uint256 Cy) = decompress_g1(compressedProof[3]);
             {{- if eq $numCommitments 0 }}
+            {{- if gt $numWitness 0 }}
             (uint256 Lx, uint256 Ly) = publicInputMSM(input);
             {{- else }}
+            (uint256 Lx, uint256 Ly) = publicInputMSM();
+            {{- end }}
+            {{- else }}
             (uint256 Lx, uint256 Ly) = publicInputMSM(
+                {{- if gt $numWitness 0 }}
                 input,
+                {{- end }}
                 publicCommitments,
                 commitments
             );
@@ -705,8 +747,12 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     }
 
     /// Verify an uncompressed Groth16 proof.
+    {{- if gt $numPublic 0 }}
     /// @notice Reverts with InvalidProof if the proof is invalid or
     /// with PublicInputNotInField the public input is not reduced.
+    {{- else }}
+    /// @notice Reverts with InvalidProof if the proof is invalid.
+    {{- end }}
     /// @notice There is no return value. If the function does not revert, the
     /// proof was successfully verified.
     /// @param proof the serialized proof, containing the points (A, B, C) in EIP-197 format
@@ -715,11 +761,15 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     /// Followed by Pedersen commitments ({{$numCommitments}} × 64 bytes) and proof of knowledge
     /// (64 bytes) = {{ sum 256 (mul (sum $numCommitments 1) 64) }} bytes total.
     {{- end }}
+    {{- if gt $numWitness 0 }}
     /// @param input the public input field elements in the scalar field Fr.
     /// Elements must be reduced.
+    {{- end }}
     function verifyProof(
-        bytes calldata proof,
+        bytes calldata proof
+        {{- if gt $numWitness 0 }},
         uint256[{{$numWitness}}] calldata input
+        {{- end }}
     ) public view {
         {{- if gt $numCommitments 0 }}
         require(proof.length == {{ sum 256 (mul (sum $numCommitments 1) 64) }}, "invalid proof length");
@@ -728,7 +778,11 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         {{- end }}
 
         {{- if eq $numCommitments 0 }}
+        {{- if gt $numWitness 0 }}
         (uint256 x, uint256 y) = publicInputMSM(input);
+        {{- else }}
+        (uint256 x, uint256 y) = publicInputMSM();
+        {{- end }}
         {{- else }}
         // Copy commitment points from proof bytes into memory for publicInputMSM
         uint256[{{mul 2 $numCommitments}}] memory commitments;
@@ -794,7 +848,9 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         }
 
         (uint256 x, uint256 y) = publicInputMSM(
+            {{- if gt $numWitness 0 }}
             input,
+            {{- end }}
             publicCommitments,
             commitments
         );

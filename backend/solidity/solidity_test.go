@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
@@ -29,6 +30,82 @@ func (c *noCommitCircuit) Define(api frontend.API) error {
 	res := api.Mul(c.A, c.B)
 	api.AssertIsEqual(res, c.Out)
 	return nil
+}
+
+// The Solidity verifier takes a different Lagrange evaluation path with at most one public input.
+type squareCircuit struct {
+	Root   frontend.Variable
+	Public []frontend.Variable `gnark:",public"`
+}
+
+func (c *squareCircuit) Define(api frontend.API) error {
+	square := api.Mul(c.Root, c.Root)
+	api.AssertIsEqual(square, 9)
+	for _, y := range c.Public {
+		api.AssertIsEqual(y, square)
+	}
+	return nil
+}
+
+func TestPlonkSmallPublicWitness(t *testing.T) {
+	for n := 0; n <= 1; n++ {
+		t.Run(fmt.Sprintf("inputs=%d", n), func(t *testing.T) {
+			circuit := &squareCircuit{Public: make([]frontend.Variable, n)}
+			assignment := &squareCircuit{Root: 3, Public: []frontend.Variable{9}[:n]}
+			test.NewAssert(t).CheckCircuit(circuit,
+				test.WithCurves(ecc.BLS12_381),
+				test.WithBackends(backend.PLONK),
+				test.WithValidAssignment(assignment),
+			)
+		})
+	}
+}
+
+type zeroPublicCommitCircuit struct {
+	A, B frontend.Variable
+}
+
+func (c *zeroPublicCommitCircuit) Define(api frontend.API) error {
+	res := api.Mul(c.A, c.B)
+	api.AssertIsEqual(res, 6)
+	cmter, ok := api.(frontend.Committer)
+	if !ok {
+		return fmt.Errorf("api does not support commitment")
+	}
+	cmt, err := cmter.Commit(res)
+	if err != nil {
+		return err
+	}
+	api.AssertIsDifferent(cmt, res)
+	return nil
+}
+
+func TestGroth16ZeroPublicInputs(t *testing.T) {
+	tests := []struct {
+		name       string
+		circuit    frontend.Circuit
+		assignment frontend.Circuit
+	}{
+		{
+			name:       "no-commitment",
+			circuit:    &squareCircuit{},
+			assignment: &squareCircuit{Root: 3},
+		},
+		{
+			name:       "single-commitment",
+			circuit:    &zeroPublicCommitCircuit{},
+			assignment: &zeroPublicCommitCircuit{A: 2, B: 3},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			test.NewAssert(t).CheckCircuit(tc.circuit,
+				test.WithCurves(ecc.BN254, ecc.BLS12_381),
+				test.WithBackends(backend.GROTH16),
+				test.WithValidAssignment(tc.assignment),
+			)
+		})
+	}
 }
 
 type commitCircuit struct {
@@ -107,6 +184,44 @@ func TestNoCommitment(t *testing.T) {
 	assert.Run(func(assert *test.Assert) {
 		checkCircuit(assert, backend.PLONK)
 	}, "PLONK")
+}
+
+func TestWithVerifierHash(t *testing.T) {
+	if !test.SolcCheck {
+		t.Skip("requires Solidity checks")
+	}
+	// Opting into VERIFIER_HASH must deploy and return vk.Hash() on chain.
+	for _, id := range []ecc.ID{ecc.BN254, ecc.BLS12_381} {
+		for _, scheme := range []backend.ID{backend.GROTH16, backend.PLONK} {
+			t.Run(id.String()+"/"+scheme.String(), func(t *testing.T) {
+				test.NewAssert(t).CheckCircuit(&noCommitCircuit{},
+					test.WithCurves(id), test.WithBackends(scheme),
+					test.WithValidAssignment(&noCommitCircuit{A: 2, B: 3, Out: 6}),
+					test.WithSolidityExportOptions(solidity.WithVerifierHash()),
+				)
+			})
+		}
+	}
+}
+
+func TestCustomVerifierHashGetter(t *testing.T) {
+	if !test.SolcCheck {
+		t.Skip("requires Solidity checks")
+	}
+	// Default export omits VERIFIER_HASH, so a custom getter must neither
+	// conflict with the generated ABI nor be checked against vk.Hash().
+	const getter = `function VERIFIER_HASH() external pure returns (bytes32) { return bytes32(uint256(42)); }`
+	for _, id := range []ecc.ID{ecc.BN254, ecc.BLS12_381} {
+		for _, scheme := range []backend.ID{backend.GROTH16, backend.PLONK} {
+			t.Run(id.String()+"/"+scheme.String(), func(t *testing.T) {
+				test.NewAssert(t).CheckCircuit(&noCommitCircuit{},
+					test.WithCurves(id), test.WithBackends(scheme),
+					test.WithValidAssignment(&noCommitCircuit{A: 2, B: 3, Out: 6}),
+					test.WithSolidityExportOptions(solidity.WithFunctions(strings.NewReader(getter))),
+				)
+			})
+		}
+	}
 }
 
 func TestSingleCommitment(t *testing.T) {

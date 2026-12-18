@@ -17,8 +17,15 @@ type Curve[FR emulated.FieldParams, G1El G1ElementT] interface {
 	// points.
 	AddUnified(*G1El, *G1El) *G1El
 
-	// Add adds two points and returns the sum. It does not modify the input
-	// points.
+	// Add adds two points using incomplete affine formulas and returns the sum.
+	// It does not modify the input points.
+	//
+	// ⚠️  Add is incomplete: the inputs must be finite on-curve points with
+	// distinct x-coordinates (p ≠ ±q, neither the (0,0) infinity encoding). On
+	// equal or opposite inputs the circuit may be unsatisfiable or leave the
+	// slope unconstrained (implementation-dependent), and on (0,0) it produces
+	// a wrong result. Use [Curve.AddUnified] unless those exceptional cases are
+	// excluded.
 	Add(*G1El, *G1El) *G1El
 
 	// AssertIsEqual asserts that two points are equal.

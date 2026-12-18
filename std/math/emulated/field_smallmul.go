@@ -145,17 +145,48 @@ func (f *Field[T]) smallMulMod(a, b *Element[T]) *Element[T] {
 	modBits := f.fParams.Modulus().BitLen()
 	f.rangeCheck(r, modBits+f.smallAdditionalOverflow())
 
-	// Compute the number of bits needed for the quotient.
-	// For a*b = q*p + r:
-	//   - a < 2^(bitsPerLimb + overflow_a)
-	//   - b < 2^(bitsPerLimb + overflow_b)
-	//   - a*b < 2^(2*bitsPerLimb + overflow_a + overflow_b)
-	//   - q = floor(a*b / p) < 2^(2*bitsPerLimb + overflow_a + overflow_b - modBits + 1)
+	// Compute a tight upper bound prodBits such that a*b < 2^prodBits.
+	// Generically a < 2^(bitsPerLimb + overflow_a) and b < 2^(bitsPerLimb + overflow_b).
+	// When an operand is a compile-time constant (for example One() in Reduce),
+	// narrowing by its actual value avoids over-sizing the quotient range check
+	// and prevents false positives in smallAssertNoWrap.
 	bitsPerLimb := int(f.fParams.BitsPerLimb())
-	qBits := 2*bitsPerLimb + int(a.overflow) + int(b.overflow) - modBits + 1
+	bitsA := bitsPerLimb + int(a.overflow)
+	bitsB := bitsPerLimb + int(b.overflow)
+	va, aConst := f.smallConstOperand(a)
+	vb, bConst := f.smallConstOperand(b)
+	var prodBits int
+	switch {
+	case aConst && bConst:
+		prodBits = min(bitsA+bitsB, new(big.Int).Mul(va, vb).BitLen())
+	case aConst:
+		if va.Sign() == 0 {
+			prodBits = 0
+		} else {
+			// a <= 2^((a-1).BitLen()) and b < 2^bitsB => a*b < 2^(bitsB + (a-1).BitLen())
+			prodBits = bitsB + min(bitsA, new(big.Int).Sub(va, big.NewInt(1)).BitLen())
+		}
+	case bConst:
+		if vb.Sign() == 0 {
+			prodBits = 0
+		} else {
+			// a < 2^bitsA and b <= 2^((b-1).BitLen()) => a*b < 2^(bitsA + (b-1).BitLen())
+			prodBits = bitsA + min(bitsB, new(big.Int).Sub(vb, big.NewInt(1)).BitLen())
+		}
+	default:
+		prodBits = bitsA + bitsB
+	}
+	// Since p >= 2^(modBits-1), q = floor(a*b / p) < 2^(prodBits - modBits + 1).
+	qBits := max(prodBits-modBits+1, 0)
+	// a*b < 2^prodBits and r + q*p < 2^(max(qBits, addOverflow)+modBits+1).
+	f.smallAssertNoWrap(max(qBits, f.smallAdditionalOverflow())+modBits+1, a.overflow, b.overflow)
 	// Bound each quotient individually. Range-checking only their unweighted sum
 	// would allow forged quotients to cancel modulo the native field modulus.
-	f.rangeCheck(q, qBits)
+	if qBits == 0 {
+		f.api.AssertIsEqual(q, 0)
+	} else {
+		f.rangeCheck(q, qBits)
+	}
 
 	// Add entry to the batch
 	smc.addEntry(a.Limbs[0], b.Limbs[0], r, q)
@@ -180,6 +211,32 @@ func (f *Field[T]) getOrCreateSmallMulCheck() *smallMulCheck[T] {
 	smc := &smallMulCheck[T]{f: f}
 	f.deferredChecks = append(f.deferredChecks, smc)
 	return smc
+}
+
+// smallConstOperand returns the compile-time constant value of e when known.
+// In the test engine api.ConstantValue always returns false while witness
+// limbs are *big.Int, so we only fall back to recognizing f.One() (passed by
+// Reduce) instead of treating arbitrary *big.Int limbs as constants.
+func (f *Field[T]) smallConstOperand(e *Element[T]) (*big.Int, bool) {
+	if v, ok := f.constantValue(e); ok {
+		return v, true
+	}
+	if f.oneConst != nil && e == f.oneConst {
+		return big.NewInt(1), true
+	}
+	return nil, false
+}
+
+// smallAssertNoWrap panics if the values in a small field check may be
+// nbBits wide, which may wrap around the native modulus. The native modulus is
+// at least 2^(FieldBitLen-1), so values of at most FieldBitLen-1 bits do not
+// wrap and an equality modulo the native modulus then holds over the
+// integers. Callers reduce their inputs first to stay within the bound, so
+// this indicates a gnark-side error.
+func (f *Field[T]) smallAssertNoWrap(nbBits int, overflowA, overflowB uint) {
+	if limit := f.api.Compiler().FieldBitLen() - 1; nbBits > limit {
+		panic(fmt.Sprintf("emulated: small field check on %d bits (input overflows %d, %d) exceeds soundness limit %d bits: reduce the inputs before the operation", nbBits, overflowA, overflowB, limit))
+	}
 }
 
 // callSmallMulHint computes q and r such that a * b = q * p + r using a hint.
@@ -250,6 +307,8 @@ func (f *Field[T]) smallCheckZero(a *Element[T]) {
 	modBits := f.fParams.Modulus().BitLen()
 	bitsPerLimb := int(f.fParams.BitsPerLimb())
 	qBits := bitsPerLimb + int(a.overflow) - modBits + 1
+	// a < 2^(qBits+modBits-1) and q*p < 2^(qBits+modBits).
+	f.smallAssertNoWrap(qBits+modBits, a.overflow, 0)
 
 	// Individually range-check the quotient. The native equality below
 	// (a == q*p mod P_native) is on its own vacuous: for any a a prover can set

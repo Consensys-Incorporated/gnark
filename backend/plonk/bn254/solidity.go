@@ -27,6 +27,12 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 {{- end }}
 
 contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
+  {{- if .Cfg.IncludeVerifierHash }}
+
+  /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+  /// @dev Identifies the verifying key only, not verifier bytecode or export options.
+  bytes32 public constant VERIFIER_HASH = 0x{{ printf "%x" .VerifierHash }};
+  {{- end }}
 
   uint256 private constant R_MOD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
   uint256 private constant R_MOD_MINUS_ONE = 21888242871839275222246405745257275088548364400416034343698204186575808495616;
@@ -67,7 +73,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
   {{ end }}
   
   {{ range $index, $element := .Vk.CommitmentConstraintIndexes -}}
-  uint256 private constant VK_INDEX_COMMIT_API_{{ $index }} = {{ $element }};
+  uint256 private constant VK_OMEGA_COMMIT_API_{{ $index }} = {{ omegaPow $element }};
   {{ end -}}
   uint256 private constant VK_NB_CUSTOM_GATES = {{ len .Vk.CommitmentConstraintIndexes }};
 
@@ -139,7 +145,6 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
   uint256 private constant STATE_ZETA_POWER_N_MINUS_ONE = {{ hex $offset }};{{ $offset = add $offset 0x20}}
   uint256 private constant STATE_GAMMA_KZG = {{ hex $offset }};{{ $offset = add $offset 0x20}}
   uint256 private constant STATE_SUCCESS = {{ hex $offset }};{{ $offset = add $offset 0x20}}
-  uint256 private constant STATE_CHECK_VAR = {{ hex $offset }};{{ $offset = add $offset 0x20}} // /!\ this slot is used for debugging only
   uint256 private constant STATE_LAST_MEM = {{ hex $offset }};{{ $offset = add $offset 0x20}}
 
   // -------- utils (for Fiat Shamir)
@@ -211,7 +216,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
       // public inputs contribution
       let l_pi := sum_pi_wo_api_commit(public_inputs.offset, public_inputs.length, freeMem)
       {{ if (gt (len .Vk.CommitmentConstraintIndexes) 0 ) -}}
-      let l_pi_commit := sum_pi_commit(proof.offset, public_inputs.length, freeMem)
+      let l_pi_commit := sum_pi_commit(proof.offset, freeMem)
       l_pi := addmod(l_pi_commit, l_pi, R_MOD)
       {{ end -}}
       mstore(add(mem, STATE_PI), l_pi)
@@ -242,7 +247,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         let ptError := mload(0x40)
         mstore(ptError, ERROR_STRING_ID) // selector for function Error(string)
         mstore(add(ptError, 0x4), 0x20)
-        mstore(add(ptError, 0x24), 0xc)
+        mstore(add(ptError, 0x24), 0xd)
         mstore(add(ptError, 0x44), "error mod exp")
         revert(ptError, 0x64)
       }
@@ -647,10 +652,9 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
       {{ if (gt (len .Vk.CommitmentConstraintIndexes) 0 )}}
       /// Public inputs (the ones coming from the custom gate) contribution
       /// @param aproof pointer to the proof
-      /// @param nb_public_inputs number of public inputs
       /// @param mPtr pointer to free memory
       /// @return pi_commit custom gate public inputs contribution
-      function sum_pi_commit(aproof, nb_public_inputs, mPtr)->pi_commit {
+      function sum_pi_commit(aproof, mPtr)->pi_commit {
 
         let state := mload(0x40)
         let z := mload(add(state, STATE_ZETA))
@@ -662,7 +666,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
        
         {{ range $index, $element := .Vk.CommitmentConstraintIndexes}}
         h_fr := hash_fr(calldataload(p), calldataload(add(p, 0x20)), mPtr)
-        ith_lagrange := compute_ith_lagrange_at_z(z, zpnmo, add(nb_public_inputs, VK_INDEX_COMMIT_API_{{ $index }}), mPtr)
+        ith_lagrange := compute_ith_lagrange_at_z(z, zpnmo, VK_OMEGA_COMMIT_API_{{ $index }}, mPtr)
         pi_commit := addmod(pi_commit, mulmod(h_fr, ith_lagrange, R_MOD), R_MOD)
         {{ if (lt (inc $index) (len $.Vk.CommitmentConstraintIndexes) )}}
         p := add(p, 0x40)
@@ -673,17 +677,16 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
 
       /// Computes L_i(zeta) =  ωⁱ/n * (ζⁿ-1)/(ζ-ωⁱ) where:
       /// @param z zeta
-      /// @param zpmno ζⁿ-1
-      /// @param i i-th lagrange
+      /// @param zpnmo ζⁿ-1
+      /// @param w precomputed ωⁱ
       /// @param mPtr free memory
       /// @return res = ωⁱ/n * (ζⁿ-1)/(ζ-ωⁱ) 
-      function compute_ith_lagrange_at_z(z, zpnmo, i, mPtr)->res {
+      function compute_ith_lagrange_at_z(z, zpnmo, w, mPtr)->res {
 
-        let w := pow(VK_OMEGA, i, mPtr) // w**i
-        i := addmod(z, sub(R_MOD, w), R_MOD) // z-w**i
+        let den := addmod(z, sub(R_MOD, w), R_MOD) // z-w**i
         w := mulmod(w, VK_INV_DOMAIN_SIZE, R_MOD) // w**i/n
-        i := pow(i, sub(R_MOD,2), mPtr) // (z-w**i)**-1
-        w := mulmod(w, i, R_MOD) // w**i/n*(z-w)**-1
+        den := pow(den, sub(R_MOD, 2), mPtr) // (z-w**i)**-1
+        w := mulmod(w, den, R_MOD) // w**i/n*(z-w)**-1
         res := mulmod(w, zpnmo, R_MOD)
       
       }
@@ -1227,7 +1230,7 @@ contract PlonkVerifier{{ .Cfg.InterfaceDeclaration }} {
         s2 := mload(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0))
         s2 := sub(R_MOD, s2)
         s1 := addmod(s1, s2, R_MOD)
-        s1 := sub(R_MOD, s1)
+        s1 := mod(sub(R_MOD, s1), R_MOD)
 
         mstore(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA), s1)
       }

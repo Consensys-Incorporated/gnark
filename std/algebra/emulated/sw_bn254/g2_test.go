@@ -1,12 +1,14 @@
 package sw_bn254
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark-crypto/ecc/bn254"
+	fp_bn "github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	fr_bn "github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/frontend"
@@ -457,4 +459,155 @@ func TestChordGuardG2(t *testing.T) {
 		err = test.IsSolved(&chordGuardG2Circuit{dbl: dbl, guarded: true}, w(P2, honest), ecc.BN254.ScalarField())
 		assert.NoError(err, "dbl=%v: guarded chord must accept distinct inputs", dbl)
 	}
+}
+
+// TestBN254G2ShortVectorChainGCD verifies the algebraic invariants relied on by
+// [Pairing.IsOnG2] and [Pairing.AssertIsOnG2]:
+//  1. Every denominator multiple in [G2.scalarMulBySeed] is nonzero and coprime
+//     to #E'(Fp²) = r·(2p - r) (and gcd(x₀, r·(2p - r)) = 1).
+//  2. The six p = ±q collision endomorphisms in [Pairing.computeG2ShortVector]'s
+//     three sub calls (over Z[ζ₁₂] where ψ⁴ - ψ² + 1 = 0) have norms
+//     {4, 13, 36, 37}, all coprime to r·(2p - r), and r·(2p - r) is odd.
+func TestBN254G2ShortVectorChainGCD(t *testing.T) {
+	x0 := big.NewInt(4965661367192848881)
+	p := fp_bn.Modulus()
+	r := fr_bn.Modulus()
+	h2 := new(big.Int).Sub(new(big.Int).Lsh(p, 1), r) // 2p - r
+	order := new(big.Int).Mul(r, h2)
+
+	checkDenom := func(step string, v *big.Int) {
+		t.Helper()
+		if v.Sign() == 0 {
+			t.Fatalf("%s: zero denominator multiple", step)
+		}
+		absV := new(big.Int).Abs(v)
+		if g := new(big.Int).GCD(nil, nil, absV, order); g.Cmp(big.NewInt(1)) != 0 {
+			t.Fatalf("%s: denominator multiple %s shares factor %s with r*(2p-r)", step, absV, g)
+		}
+	}
+	dbl := func(step string, a *big.Int) *big.Int {
+		checkDenom(step+":a", a)
+		twoA := new(big.Int).Lsh(a, 1)
+		checkDenom(step+":2a", twoA)
+		return twoA
+	}
+	dblN := func(step string, a *big.Int, n int) *big.Int {
+		for range n {
+			a = dbl(step, a)
+		}
+		return a
+	}
+	add := func(step string, a, b *big.Int) *big.Int {
+		checkDenom(step+":a-b", new(big.Int).Sub(a, b))
+		checkDenom(step+":a+b", new(big.Int).Add(a, b))
+		return new(big.Int).Add(a, b)
+	}
+	daa := func(step string, a, b *big.Int) *big.Int {
+		checkDenom(step+":a-b", new(big.Int).Sub(a, b))
+		checkDenom(step+":a+b", new(big.Int).Add(a, b))
+		checkDenom(step+":b", b)
+		res := new(big.Int).Add(new(big.Int).Lsh(a, 1), b)
+		checkDenom(step+":2a+b", res)
+		return res
+	}
+
+	q := big.NewInt(1)
+	z := dbl("1", q)
+	t0 := add("2", q, z)
+	t2 := add("3", q, t0)
+	t1 := add("4", z, t2)
+	z = daa("5", t1, t0)
+	t0 = add("6", t0, z)
+	t2 = add("7", t2, t0)
+	t1 = add("8", t1, t2)
+	t0 = add("9", t0, t1)
+	t1 = add("10", t1, t0)
+	t0 = add("11", t0, t1)
+	t2 = add("12", t2, t0)
+	t1 = daa("13", t2, t1)
+	t2 = add("14", t2, t1)
+	z = add("15", z, t2)
+	t2 = add("16", t2, z)
+	z = daa("17", t2, z)
+	t0 = add("18", t0, z)
+	t1 = add("19", t1, t0)
+	t3 := dbl("20", t1)
+	t3 = daa("21", t3, t1)
+	t2 = add("22", t2, t3)
+	t1 = add("23", t1, t2)
+	t2 = add("24", t2, t1)
+	t2 = dblN("25", t2, 16)
+	t1 = daa("26", t2, t1)
+	t1 = dblN("27", t1, 13)
+	t0 = daa("28", t1, t0)
+	t0 = dblN("29", t0, 15)
+	z = daa("30", t0, z)
+	if z.Cmp(x0) != 0 {
+		t.Fatalf("chain computed %s, want x0 = %s", z, x0)
+	}
+	checkDenom("x0", x0)
+
+	// Norms over Z[ζ₁₂] (ψ⁴ - ψ² + 1 = 0) of the six p = ±q collision
+	// endomorphisms in computeG2ShortVector:
+	//   sub1: 2ψ ± 1                 -> norms 13, 13
+	//   sub2: 2ψ² - ψ ± 1            -> norms 13, 37
+	//   sub3: 2ψ³ - ψ² - ψ ± 1       -> norms 36, 4
+	for _, norm := range []int64{4, 13, 36, 37} {
+		checkDenom("sub_norm", big.NewInt(norm))
+	}
+}
+
+type assertIsOnG2Circuit struct {
+	Q G2Affine
+}
+
+func (c *assertIsOnG2Circuit) Define(api frontend.API) error {
+	pr, err := NewPairing(api)
+	if err != nil {
+		return err
+	}
+	pr.AssertIsOnG2(&c.Q)
+	return nil
+}
+
+func divE2HintStrictNonzero() (solver.HintID, solver.Hint) {
+	var id solver.HintID
+	for _, h := range fields_bn254.GetHints() {
+		if name := solver.GetHintName(h); len(name) >= len(".divE2Hint") && name[len(name)-len(".divE2Hint"):] == ".divE2Hint" {
+			id = solver.GetHintID(h)
+			break
+		}
+	}
+	if id == 0 {
+		panic("divE2Hint not found")
+	}
+	return id, func(_ *big.Int, in, out []*big.Int) error {
+		return emulated.UnwrapHint(in, out, func(p *big.Int, e, o []*big.Int) error {
+			if new(big.Int).Mod(e[2], p).Sign() == 0 && new(big.Int).Mod(e[3], p).Sign() == 0 {
+				return errors.New("E2 division by zero")
+			}
+			var a, b, c bn254.E2
+			a.A0.SetBigInt(e[0])
+			a.A1.SetBigInt(e[1])
+			b.A0.SetBigInt(e[2])
+			b.A1.SetBigInt(e[3])
+			c.Inverse(&b).Mul(&c, &a)
+			c.A0.BigInt(o[0])
+			c.A1.BigInt(o[1])
+			return nil
+		})
+	}
+}
+
+func TestAssertIsOnG2InfinityStrictHint(t *testing.T) {
+	assert := test.NewAssert(t)
+	w := &assertIsOnG2Circuit{Q: NewG2Affine(bn254.G2Affine{})}
+	strictID, strictH := divE2HintStrictNonzero()
+	assert.NoError(test.IsSolved(&assertIsOnG2Circuit{}, w, ecc.BN254.ScalarField(),
+		test.WithReplacementHint(strictID, strictH)), "AssertIsOnG2((0,0)) must solve without dividing by zero")
+	var one bn254.E2
+	one.SetOne()
+	zID, zH := divE2HintZeroOverZero(one)
+	assert.NoError(test.IsSolved(&assertIsOnG2Circuit{}, w, ecc.BN254.ScalarField(),
+		test.WithReplacementHint(zID, zH)), "AssertIsOnG2((0,0)) must not depend on 0/0 hint")
 }

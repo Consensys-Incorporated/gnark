@@ -136,8 +136,7 @@ contract PlonkVerifier {
   uint256 private constant STATE_ZETA_POWER_N_MINUS_ONE = 0x1c0;
   uint256 private constant STATE_GAMMA_KZG = 0x1e0;
   uint256 private constant STATE_SUCCESS = 0x200;
-  uint256 private constant STATE_CHECK_VAR = 0x220; // /!\ this slot is used for debugging only
-  uint256 private constant STATE_LAST_MEM = 0x240;
+  uint256 private constant STATE_LAST_MEM = 0x220;
 
   // -------- utils (for Fiat Shamir)
   uint256 private constant FS_ALPHA = 0x616C706861; // "alpha"
@@ -219,7 +218,7 @@ contract PlonkVerifier {
         let ptError := mload(0x40)
         mstore(ptError, ERROR_STRING_ID) // selector for function Error(string)
         mstore(add(ptError, 0x4), 0x20)
-        mstore(add(ptError, 0x24), 0xc)
+        mstore(add(ptError, 0x24), 0xd)
         mstore(add(ptError, 0x44), "error mod exp")
         revert(ptError, 0x64)
       }
@@ -1002,7 +1001,7 @@ contract PlonkVerifier {
         s2 := mload(add(state, STATE_ALPHA_SQUARE_LAGRANGE_0))
         s2 := sub(R_MOD, s2)
         s1 := addmod(s1, s2, R_MOD)
-        s1 := sub(R_MOD, s1)
+        s1 := mod(sub(R_MOD, s1), R_MOD)
 
         mstore(add(state, STATE_OPENING_LINEARISED_POLYNOMIAL_ZETA), s1)
       }

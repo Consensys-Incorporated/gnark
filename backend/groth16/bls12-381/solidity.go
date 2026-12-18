@@ -16,6 +16,22 @@ import (
 // G1 points in EIP-2537 format: 128 bytes (x: 64 bytes padded, y: 64 bytes padded)
 // G2 points in EIP-2537 format: 256 bytes (4 × 64 bytes padded coordinates)
 const solidityTemplate = `
+{{- define "decodeG1" }}
+            function decodeG1(dst, src) -> ok {
+                let w0 := calldataload(src)
+                let w1 := calldataload(add(src, 0x20))
+                let w2 := calldataload(add(src, 0x40))
+                let rest := or(w1, w2)
+                ok := iszero(iszero(or(w0, rest)))
+                if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
+                    w0 := 0
+                }
+                mstore(dst, shr(128, w0))
+                mstore(add(dst, 0x20), or(shl(128, w0), shr(128, w1)))
+                mstore(add(dst, 0x40), shr(128, shl(128, w1)))
+                mstore(add(dst, 0x60), w2)
+            }
+{{- end }}
 {{- $numPublic := sub (len .Vk.G1.K) 1 }}
 {{- $numCommitments := len .Vk.PublicAndCommitmentCommitted }}
 {{- $numWitness := sub $numPublic $numCommitments }}
@@ -31,12 +47,22 @@ pragma solidity {{ .Cfg.PragmaVersion }};
 
 /// @title Groth16 verifier template.
 /// @notice Supports verifying Groth16 proofs over BLS12-381 using EIP-2537 precompiles.
+/// @dev Requires solc >= 0.8.25 (or >= 0.8.24 with --evm-version cancun) for mcopy,
+/// and EIP-2537 precompiles (Pectra/Prague) at runtime.
 contract Verifier{{ .Cfg.InterfaceDeclaration }} {
+    {{- if .Cfg.IncludeVerifierHash }}
+
+    /// @notice SHA-256 hash of the verifying key, as computed by gnark's VerifyingKey.Hash().
+    /// @dev Identifies the verifying key only, not verifier bytecode or export options (e.g. hash-to-field).
+    bytes32 public constant VERIFIER_HASH = 0x{{ printf "%x" .VerifierHash }};
+    {{- end }}
+    {{- if gt $numPublic 0 }}
 
     /// Some of the provided public input values are larger than the field modulus.
     /// @dev Public input elements are not automatically reduced, as this is can be
     /// a dangerous source of bugs.
     error PublicInputNotInField();
+    {{- end }}
 
     /// The proof is invalid.
     /// @dev This can mean that provided Groth16 proof points are not on their
@@ -54,6 +80,7 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
 
     // Addresses of precompiles
     uint256 constant PRECOMPILE_MODEXP = 0x05;
+    uint256 constant PRECOMPILE_BLS12_G1ADD = 0x0b;
     uint256 constant PRECOMPILE_BLS12_G1MSM = 0x0c;
     uint256 constant PRECOMPILE_BLS12_PAIR = 0x0f;
 
@@ -67,34 +94,37 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     uint256 constant ALPHA_Y_LO = {{ fpstr_lo .Vk.G1.Alpha.Y }};
 
     // Groth16 beta point in G2 (negated)
-    uint256 constant BETA_NEG_X_0_HI = {{ fpstr_hi .Vk.G2.Beta.X.A0 }};
-    uint256 constant BETA_NEG_X_0_LO = {{ fpstr_lo .Vk.G2.Beta.X.A0 }};
-    uint256 constant BETA_NEG_X_1_HI = {{ fpstr_hi .Vk.G2.Beta.X.A1 }};
-    uint256 constant BETA_NEG_X_1_LO = {{ fpstr_lo .Vk.G2.Beta.X.A1 }};
-    uint256 constant BETA_NEG_Y_0_HI = {{ fpstr_hi .Vk.G2.Beta.Y.A0 }};
-    uint256 constant BETA_NEG_Y_0_LO = {{ fpstr_lo .Vk.G2.Beta.Y.A0 }};
-    uint256 constant BETA_NEG_Y_1_HI = {{ fpstr_hi .Vk.G2.Beta.Y.A1 }};
-    uint256 constant BETA_NEG_Y_1_LO = {{ fpstr_lo .Vk.G2.Beta.Y.A1 }};
+    {{- $betaNeg := negG2 .Vk.G2.Beta }}
+    uint256 constant BETA_NEG_X_0_HI = {{ fpstr_hi $betaNeg.X.A0 }};
+    uint256 constant BETA_NEG_X_0_LO = {{ fpstr_lo $betaNeg.X.A0 }};
+    uint256 constant BETA_NEG_X_1_HI = {{ fpstr_hi $betaNeg.X.A1 }};
+    uint256 constant BETA_NEG_X_1_LO = {{ fpstr_lo $betaNeg.X.A1 }};
+    uint256 constant BETA_NEG_Y_0_HI = {{ fpstr_hi $betaNeg.Y.A0 }};
+    uint256 constant BETA_NEG_Y_0_LO = {{ fpstr_lo $betaNeg.Y.A0 }};
+    uint256 constant BETA_NEG_Y_1_HI = {{ fpstr_hi $betaNeg.Y.A1 }};
+    uint256 constant BETA_NEG_Y_1_LO = {{ fpstr_lo $betaNeg.Y.A1 }};
 
     // Groth16 gamma point in G2 (negated)
-    uint256 constant GAMMA_NEG_X_0_HI = {{ fpstr_hi .Vk.G2.Gamma.X.A0 }};
-    uint256 constant GAMMA_NEG_X_0_LO = {{ fpstr_lo .Vk.G2.Gamma.X.A0 }};
-    uint256 constant GAMMA_NEG_X_1_HI = {{ fpstr_hi .Vk.G2.Gamma.X.A1 }};
-    uint256 constant GAMMA_NEG_X_1_LO = {{ fpstr_lo .Vk.G2.Gamma.X.A1 }};
-    uint256 constant GAMMA_NEG_Y_0_HI = {{ fpstr_hi .Vk.G2.Gamma.Y.A0 }};
-    uint256 constant GAMMA_NEG_Y_0_LO = {{ fpstr_lo .Vk.G2.Gamma.Y.A0 }};
-    uint256 constant GAMMA_NEG_Y_1_HI = {{ fpstr_hi .Vk.G2.Gamma.Y.A1 }};
-    uint256 constant GAMMA_NEG_Y_1_LO = {{ fpstr_lo .Vk.G2.Gamma.Y.A1 }};
+    {{- $gammaNeg := negG2 .Vk.G2.Gamma }}
+    uint256 constant GAMMA_NEG_X_0_HI = {{ fpstr_hi $gammaNeg.X.A0 }};
+    uint256 constant GAMMA_NEG_X_0_LO = {{ fpstr_lo $gammaNeg.X.A0 }};
+    uint256 constant GAMMA_NEG_X_1_HI = {{ fpstr_hi $gammaNeg.X.A1 }};
+    uint256 constant GAMMA_NEG_X_1_LO = {{ fpstr_lo $gammaNeg.X.A1 }};
+    uint256 constant GAMMA_NEG_Y_0_HI = {{ fpstr_hi $gammaNeg.Y.A0 }};
+    uint256 constant GAMMA_NEG_Y_0_LO = {{ fpstr_lo $gammaNeg.Y.A0 }};
+    uint256 constant GAMMA_NEG_Y_1_HI = {{ fpstr_hi $gammaNeg.Y.A1 }};
+    uint256 constant GAMMA_NEG_Y_1_LO = {{ fpstr_lo $gammaNeg.Y.A1 }};
 
     // Groth16 delta point in G2 (negated)
-    uint256 constant DELTA_NEG_X_0_HI = {{ fpstr_hi .Vk.G2.Delta.X.A0 }};
-    uint256 constant DELTA_NEG_X_0_LO = {{ fpstr_lo .Vk.G2.Delta.X.A0 }};
-    uint256 constant DELTA_NEG_X_1_HI = {{ fpstr_hi .Vk.G2.Delta.X.A1 }};
-    uint256 constant DELTA_NEG_X_1_LO = {{ fpstr_lo .Vk.G2.Delta.X.A1 }};
-    uint256 constant DELTA_NEG_Y_0_HI = {{ fpstr_hi .Vk.G2.Delta.Y.A0 }};
-    uint256 constant DELTA_NEG_Y_0_LO = {{ fpstr_lo .Vk.G2.Delta.Y.A0 }};
-    uint256 constant DELTA_NEG_Y_1_HI = {{ fpstr_hi .Vk.G2.Delta.Y.A1 }};
-    uint256 constant DELTA_NEG_Y_1_LO = {{ fpstr_lo .Vk.G2.Delta.Y.A1 }};
+    {{- $deltaNeg := negG2 .Vk.G2.Delta }}
+    uint256 constant DELTA_NEG_X_0_HI = {{ fpstr_hi $deltaNeg.X.A0 }};
+    uint256 constant DELTA_NEG_X_0_LO = {{ fpstr_lo $deltaNeg.X.A0 }};
+    uint256 constant DELTA_NEG_X_1_HI = {{ fpstr_hi $deltaNeg.X.A1 }};
+    uint256 constant DELTA_NEG_X_1_LO = {{ fpstr_lo $deltaNeg.X.A1 }};
+    uint256 constant DELTA_NEG_Y_0_HI = {{ fpstr_hi $deltaNeg.Y.A0 }};
+    uint256 constant DELTA_NEG_Y_0_LO = {{ fpstr_lo $deltaNeg.Y.A0 }};
+    uint256 constant DELTA_NEG_Y_1_HI = {{ fpstr_hi $deltaNeg.Y.A1 }};
+    uint256 constant DELTA_NEG_Y_1_LO = {{ fpstr_lo $deltaNeg.Y.A1 }};
 
     {{- if gt $numCommitments 0 }}
     // Pedersen G point in G2
@@ -143,10 +173,16 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
 {{- end }}
 
     /// Compute the public input linear combination.
+    {{- if gt $numPublic 0 }}
     /// @notice Uses BLS12-381 G1 MSM precompile (EIP-2537) for efficient computation.
     /// @notice Computes the multi-scalar-multiplication of the public input
     /// elements and the verification key including the constant term.
+    {{- else }}
+    /// @notice Returns the constant verification key term when there are no public inputs.
+    {{- end }}
+    {{- if gt $numWitness 0 }}
     /// @param input The public inputs. These are elements of the scalar field Fr.
+    {{- end }}
     {{- if gt $numCommitments 0 }}
     /// @param publicCommitments public inputs generated from pedersen commitments.
     /// @param commitments The Pedersen commitments from the proof (padded to 128 bytes each).
@@ -155,34 +191,40 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     /// @return x_lo The low part of the X coordinate.
     /// @return y_hi The high part of the Y coordinate.
     /// @return y_lo The low part of the Y coordinate.
+    {{- if eq $numPublic 0 }}
+    function publicInputMSM()
+    internal pure returns (uint256 x_hi, uint256 x_lo, uint256 y_hi, uint256 y_lo) {
+        return (CONSTANT_X_HI, CONSTANT_X_LO, CONSTANT_Y_HI, CONSTANT_Y_LO);
+    }
+    {{- else }}
     {{- if eq $numCommitments 0 }}
     function publicInputMSM(uint256[{{$numWitness}}] calldata input)
     {{- else }}
     function publicInputMSM(
+        {{- if gt $numWitness 0 }}
         uint256[{{$numWitness}}] calldata input,
+        {{- end }}
         uint256[{{$numCommitments}}] memory publicCommitments,
         uint256[{{mul $numCommitments 4}}] memory commitments
     )
     {{- end }}
     internal view returns (uint256 x_hi, uint256 x_lo, uint256 y_hi, uint256 y_lo) {
-        // BLS12_G1MSM input: k elements of (G1_point[128 bytes] + scalar[32 bytes]) = k * 160 bytes
-        // Output: one G1 point (128 bytes)
+        // The addition buffer holds the fixed point followed by the result of the MSM.
         bool success = true;
         assembly ("memory-safe") {
             let f := mload(0x40)
-            let s
-            // Element 0: CONSTANT with scalar 1
             mstore(f, CONSTANT_X_HI)
             mstore(add(f, 0x20), CONSTANT_X_LO)
             mstore(add(f, 0x40), CONSTANT_Y_HI)
             mstore(add(f, 0x60), CONSTANT_Y_LO)
-            mstore(add(f, 0x80), 1)
+            let terms := add(f, 0x80)
+            let s
             {{- range $i := intRange $numPublic }}
-            // Element {{ sum $i 1 }}: PUB_{{$i}}
-            mstore(add(f, {{ hex (mul (sum $i 1) 0xa0) }}), PUB_{{$i}}_X_HI)
-            mstore(add(f, {{ hex (sum (mul (sum $i 1) 0xa0) 0x20) }}), PUB_{{$i}}_X_LO)
-            mstore(add(f, {{ hex (sum (mul (sum $i 1) 0xa0) 0x40) }}), PUB_{{$i}}_Y_HI)
-            mstore(add(f, {{ hex (sum (mul (sum $i 1) 0xa0) 0x60) }}), PUB_{{$i}}_Y_LO)
+            // Element {{$i}}: PUB_{{$i}}
+            mstore(add(terms, {{ hex (mul $i 0xa0) }}), PUB_{{$i}}_X_HI)
+            mstore(add(terms, {{ hex (sum (mul $i 0xa0) 0x20) }}), PUB_{{$i}}_X_LO)
+            mstore(add(terms, {{ hex (sum (mul $i 0xa0) 0x40) }}), PUB_{{$i}}_Y_HI)
+            mstore(add(terms, {{ hex (sum (mul $i 0xa0) 0x60) }}), PUB_{{$i}}_Y_LO)
             {{- if lt $i $numWitness }}
             {{- if eq $i 0 }}
             s := calldataload(input)
@@ -196,23 +238,20 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             s := mload(add(publicCommitments, {{ hex (mul 0x20 (sub $i $numWitness)) }}))
             {{- end }}
             {{- end }}
-            mstore(add(f, {{ hex (sum (mul (sum $i 1) 0xa0) 0x80) }}), s)
+            mstore(add(terms, {{ hex (sum (mul $i 0xa0) 0x80) }}), s)
             success := and(success, lt(s, R))
             {{- end }}
 
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1MSM, terms, {{ hex (mul $numPublic 0xa0) }}, terms, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1ADD, f, 0x100, f, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
             {{- if gt $numCommitments 0 }}
-            // Add commitment G1 points with scalar 1
-            // Commitments are stored in memory as padded 128-byte G1 points (4 uint256 each)
-            {{- range $i := intRange $numCommitments }}
-            mstore(add(f, {{ hex (mul (sum $numPublic (sum $i 1)) 0xa0) }}), mload(add(commitments, {{ hex (mul $i 0x80) }})))
-            mstore(add(f, {{ hex (sum (mul (sum $numPublic (sum $i 1)) 0xa0) 0x20) }}), mload(add(commitments, {{ hex (sum (mul $i 0x80) 0x20) }})))
-            mstore(add(f, {{ hex (sum (mul (sum $numPublic (sum $i 1)) 0xa0) 0x40) }}), mload(add(commitments, {{ hex (sum (mul $i 0x80) 0x40) }})))
-            mstore(add(f, {{ hex (sum (mul (sum $numPublic (sum $i 1)) 0xa0) 0x60) }}), mload(add(commitments, {{ hex (sum (mul $i 0x80) 0x60) }})))
-            mstore(add(f, {{ hex (sum (mul (sum $numPublic (sum $i 1)) 0xa0) 0x80) }}), 1)
+            // verifyProof has already subgroup-checked this commitment in the Pedersen pairing.
+            mcopy(add(f, 0x80), commitments, 0x80)
+            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1ADD, f, 0x100, f, 0x80))
+            success := and(success, eq(returndatasize(), 0x80))
             {{- end }}
-            {{- end }}
-
-            success := and(success, staticcall(gas(), PRECOMPILE_BLS12_G1MSM, f, {{ hex (mul (sum (sum $numPublic 1) $numCommitments) 0xa0) }}, f, 0x80))
 
             x_hi := mload(f)
             x_lo := mload(add(f, 0x20))
@@ -225,10 +264,15 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             revert PublicInputNotInField();
         }
     }
+    {{- end }}
 
     /// Verify an uncompressed Groth16 proof.
+    {{- if gt $numPublic 0 }}
     /// @notice Reverts with InvalidProof if the proof is invalid or
     /// with PublicInputNotInField the public input is not reduced.
+    {{- else }}
+    /// @notice Reverts with InvalidProof if the proof is invalid.
+    {{- end }}
     /// @notice There is no return value. If the function does not revert, the
     /// proof was successfully verified.
     /// @param proof the serialized proof, containing Ar (96 bytes G1), Bs (192 bytes G2),
@@ -236,11 +280,15 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
     {{- if gt $numCommitments 0 }}
     /// Followed by commitments ({{$numCommitments}} × 96 bytes G1) and commitmentPok (96 bytes G1).
     {{- end }}
+    {{- if gt $numWitness 0 }}
     /// @param input the public input field elements in the scalar field Fr.
     /// Elements must be reduced.
+    {{- end }}
     function verifyProof(
-        bytes calldata proof,
+        bytes calldata proof
+        {{- if gt $numWitness 0 }},
         uint256[{{$numWitness}}] calldata input
+        {{- end }}
     ) public view {
         {{- if gt $numCommitments 0 }}
         require(proof.length == {{ sum 384 (mul (sum $numCommitments 1) 96) }}, "invalid proof length");
@@ -253,15 +301,19 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         uint256[{{$numCommitments}}] memory publicCommitments;
         uint256[{{mul $numCommitments 4}}] memory commitments;
 
-        // Load commitment points from proof (padded to 128 bytes each in memory)
+        // Load commitment points from proof (padded to 128 bytes each in memory).
+        // Translate canonical gnark infinity (0x40 || 0^95) to EIP-2537 all-zeros
+        // and reject unflagged all-zeros, while leaving raw calldata untouched for hashing.
+        bool commitmentValid = true;
         assembly ("memory-safe") {
+            {{- template "decodeG1" }}
             {{- range $i := intRange $numCommitments }}
-            // Commitment {{$i}}: load raw 96-byte G1 from calldata, pad to 128 bytes
-            mstore(add(commitments, {{ hex (mul $i 0x80) }}), 0)
-            calldatacopy(add(commitments, {{ hex (sum (mul $i 0x80) 0x10) }}), add(proof.offset, {{ hex (sum 0x180 (mul $i 0x60)) }}), 0x30)
-            mstore(add(commitments, {{ hex (sum (mul $i 0x80) 0x40) }}), 0)
-            calldatacopy(add(commitments, {{ hex (sum (mul $i 0x80) 0x50) }}), add(proof.offset, {{ hex (sum 0x1b0 (mul $i 0x60)) }}), 0x30)
+            // Commitment {{$i}}: decode canonical 96-byte G1 from calldata into 128-byte EIP-2537 slot
+            commitmentValid := and(commitmentValid, decodeG1(add(commitments, {{ hex (mul $i 0x80) }}), add(proof.offset, {{ hex (sum 0x180 (mul $i 0x60)) }})))
             {{- end }}
+        }
+        if (!commitmentValid) {
+            revert CommitmentInvalid();
         }
 
         // Compute public commitment hashes
@@ -302,6 +354,8 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         // Verify Pedersen commitments
         bool success;
         assembly ("memory-safe") {
+            {{- template "decodeG1" }}
+
             let f := mload(0x40)
 
             // Pair 0: e(commitment, GSigmaNeg)
@@ -318,11 +372,8 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             mstore(add(f, 0x160), PEDERSEN_GSIGMANEG_Y_1_LO)
 
             // Pair 1: e(Pok, G)
-            // Load PoK from proof calldata (96 bytes at offset after commitments)
-            mstore(add(f, 0x180), 0)
-            calldatacopy(add(f, 0x190), add(proof.offset, {{ hex (sum 0x180 (mul $numCommitments 0x60)) }}), 0x30)
-            mstore(add(f, 0x1c0), 0)
-            calldatacopy(add(f, 0x1d0), add(proof.offset, {{ hex (sum 0x1b0 (mul $numCommitments 0x60)) }}), 0x30)
+            // Decode canonical 96-byte PoK from proof calldata (at offset after commitments)
+            success := decodeG1(add(f, 0x180), add(proof.offset, {{ hex (sum 0x180 (mul $numCommitments 0x60)) }}))
             // G point
             mstore(add(f, 0x200), PEDERSEN_G_X_0_HI)
             mstore(add(f, 0x220), PEDERSEN_G_X_0_LO)
@@ -334,20 +385,28 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             mstore(add(f, 0x2e0), PEDERSEN_G_Y_1_LO)
 
             // BLS12_PAIR: 2 pairs × 384 bytes = 768 bytes
-            success := staticcall(gas(), PRECOMPILE_BLS12_PAIR, f, 0x300, f, 0x20)
-            success := and(success, mload(f))
+            if success {
+                success := staticcall(gas(), PRECOMPILE_BLS12_PAIR, f, 0x300, f, 0x20)
+                success := and(success, and(eq(returndatasize(), 0x20), eq(mload(f), 1)))
+            }
         }
         if (!success) {
             revert CommitmentInvalid();
         }
 
         (uint256 Lx_hi, uint256 Lx_lo, uint256 Ly_hi, uint256 Ly_lo) = publicInputMSM(
+            {{- if gt $numWitness 0 }}
             input,
+            {{- end }}
             publicCommitments,
             commitments
         );
         {{- else }}
+        {{- if gt $numWitness 0 }}
         (uint256 Lx_hi, uint256 Lx_lo, uint256 Ly_hi, uint256 Ly_lo) = publicInputMSM(input);
+        {{- else }}
+        (uint256 Lx_hi, uint256 Lx_lo, uint256 Ly_hi, uint256 Ly_lo) = publicInputMSM();
+        {{- end }}
         {{- end }}
 
         // Verify the Groth16 pairing equation:
@@ -358,35 +417,47 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
         bool success;
         {{- end }}
         assembly ("memory-safe") {
+            {{- template "decodeG1" }}
+            function decodeG2(dst, src) -> ok {
+                // gnark-crypto serializes G2 as (X.A1, X.A0, Y.A1, Y.A0);
+                // EIP-2537 expects (X.A0, X.A1, Y.A0, Y.A1). Check canonical
+                // infinity (0x40 || 0^191) and reject unflagged all-zeros before reordering.
+                let w0 := calldataload(src)
+                let w1 := calldataload(add(src, 0x20))
+                let w2 := calldataload(add(src, 0x40))
+                let w3 := calldataload(add(src, 0x60))
+                let w4 := calldataload(add(src, 0x80))
+                let w5 := calldataload(add(src, 0xa0))
+                let rest := or(or(w1, w2), or(w3, or(w4, w5)))
+                ok := iszero(iszero(or(w0, rest)))
+                if iszero(or(xor(w0, shl(248, 0x40)), rest)) {
+                    w0 := 0
+                }
+                // X.A0
+                mstore(dst, shr(128, shl(128, w1)))
+                mstore(add(dst, 0x20), w2)
+                // X.A1
+                mstore(add(dst, 0x40), shr(128, w0))
+                mstore(add(dst, 0x60), or(shl(128, w0), shr(128, w1)))
+                // Y.A0
+                mstore(add(dst, 0x80), shr(128, shl(128, w4)))
+                mstore(add(dst, 0xa0), w5)
+                // Y.A1
+                mstore(add(dst, 0xc0), shr(128, w3))
+                mstore(add(dst, 0xe0), or(shl(128, w3), shr(128, w4)))
+            }
+
             let f := mload(0x40)
 
             // Pair 0: e(A, B)
             // A (G1): 96 bytes at proof offset 0x00
-            mstore(f, 0)
-            calldatacopy(add(f, 0x10), proof.offset, 0x30)
-            mstore(add(f, 0x40), 0)
-            calldatacopy(add(f, 0x50), add(proof.offset, 0x30), 0x30)
+            success := decodeG1(f, proof.offset)
             // B (G2): 192 bytes at proof offset 0x60
-            // gnark-crypto serializes G2 as (A1, A0, A1, A0) but EIP-2537 expects (A0, A1, A0, A1)
-            // X.A0 (at proof offset 0x90, 2nd component in gnark-crypto serialization)
-            mstore(add(f, 0x80), 0)
-            calldatacopy(add(f, 0x90), add(proof.offset, 0x90), 0x30)
-            // X.A1 (at proof offset 0x60, 1st component in gnark-crypto serialization)
-            mstore(add(f, 0xc0), 0)
-            calldatacopy(add(f, 0xd0), add(proof.offset, 0x60), 0x30)
-            // Y.A0 (at proof offset 0xf0, 4th component in gnark-crypto serialization)
-            mstore(add(f, 0x100), 0)
-            calldatacopy(add(f, 0x110), add(proof.offset, 0xf0), 0x30)
-            // Y.A1 (at proof offset 0xc0, 3rd component in gnark-crypto serialization)
-            mstore(add(f, 0x140), 0)
-            calldatacopy(add(f, 0x150), add(proof.offset, 0xc0), 0x30)
+            success := and(success, decodeG2(add(f, 0x80), add(proof.offset, 0x60)))
 
             // Pair 1: e(C, -δ)
             // C (G1): 96 bytes at proof offset 0x120
-            mstore(add(f, 0x180), 0)
-            calldatacopy(add(f, 0x190), add(proof.offset, 0x120), 0x30)
-            mstore(add(f, 0x1c0), 0)
-            calldatacopy(add(f, 0x1d0), add(proof.offset, 0x150), 0x30)
+            success := and(success, decodeG1(add(f, 0x180), add(proof.offset, 0x120)))
             // -δ (constant G2)
             mstore(add(f, 0x200), DELTA_NEG_X_0_HI)
             mstore(add(f, 0x220), DELTA_NEG_X_0_LO)
@@ -426,8 +497,10 @@ contract Verifier{{ .Cfg.InterfaceDeclaration }} {
             mstore(add(f, 0x5e0), GAMMA_NEG_Y_1_LO)
 
             // BLS12_PAIR: 4 pairs × 384 bytes = 1536 bytes
-            success := staticcall(gas(), PRECOMPILE_BLS12_PAIR, f, 0x600, f, 0x20)
-            success := and(success, mload(f))
+            if success {
+                success := staticcall(gas(), PRECOMPILE_BLS12_PAIR, f, 0x600, f, 0x20)
+                success := and(success, and(eq(returndatasize(), 0x20), eq(mload(f), 1)))
+            }
         }
         if (!success) {
             // Either proof or verification key invalid.
