@@ -191,11 +191,11 @@ func (c *zeroCheckClaims) newBlockState(gates []gkr.GateBytecode, blockSize int)
 		eqIts:      make([]fwdDiffIteratorLinearE6, len(gates)),
 	}
 	for k := range s.inputIts {
-		s.inputIts[k] = newFwdDiffIteratorLinearE6(extensions.VectorE6(c.resources.memPool.Make(blockSize)), extensions.VectorE6(c.resources.memPool.Make(blockSize)))
+		s.inputIts[k] = newFwdDiffIteratorLinearE6(c.resources.memPool.Make(blockSize), c.resources.memPool.Make(blockSize))
 	}
 	for w, gate := range gates {
 		s.evaluators[w] = evaluator.NewGateBlockEvaluatorMixed(gate, blockSize, &c.resources.memPool)
-		s.eqIts[w] = newFwdDiffIteratorLinearE6(extensions.VectorE6(c.resources.memPool.Make(blockSize)), extensions.VectorE6(c.resources.memPool.Make(blockSize)))
+		s.eqIts[w] = newFwdDiffIteratorLinearE6(c.resources.memPool.Make(blockSize), c.resources.memPool.Make(blockSize))
 	}
 	return s
 }
@@ -286,11 +286,11 @@ func (c *zeroCheckClaims) newBlockStateBaseInputs(gates []gkr.GateBytecode, bloc
 		eqIts:      make([]fwdDiffIteratorLinearE6, len(gates)),
 	}
 	for k := range s.inputIts {
-		s.inputIts[k] = newFwdDiffIteratorLinear(koalabear.Vector(c.resources.baseMemPool.Make(blockSize)), koalabear.Vector(c.resources.baseMemPool.Make(blockSize)))
+		s.inputIts[k] = newFwdDiffIteratorLinear(c.resources.baseMemPool.Make(blockSize), c.resources.baseMemPool.Make(blockSize))
 	}
 	for w, gate := range gates {
 		s.evaluators[w] = evaluator.NewGateBlockEvaluator(gate, blockSize, &c.resources.baseMemPool)
-		s.eqIts[w] = newFwdDiffIteratorLinearE6(extensions.VectorE6(c.resources.memPool.Make(blockSize)), extensions.VectorE6(c.resources.memPool.Make(blockSize)))
+		s.eqIts[w] = newFwdDiffIteratorLinearE6(c.resources.memPool.Make(blockSize), c.resources.memPool.Make(blockSize))
 	}
 	return s
 }

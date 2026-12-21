@@ -709,8 +709,6 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $newIterator := printf "newFwdDiffIteratorLinear%s" .Config.ExtensionSuffix }}
 {{- $inIterator := $iterator }}
 {{- $newInIterator := $newIterator }}
-{{- $eqVec := printf "%s.Vector%s" .Config.FieldPackageName .Config.ExtensionSuffix }}
-{{- $inVec := $eqVec }}
 {{- $gbe := "GateBlockEvaluator" }}
 {{- $state := "blockState" }}
 {{- $newState := "newBlockState" }}
@@ -728,14 +726,13 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $innerProduct = "InnerProductByElement" }}
 {{- $inPool = "baseMemPool" }}
 {{- $inBytes = printf "%s.Bytes" .Config.BaseFieldPackageName }}
-{{- $inVec = printf "%s.Vector" .Config.BaseFieldPackageName }}
 {{- else if .Config.Mixed }}
 {{- $name = "roundPolynomialExt" }}
 {{- $use = "\n// It is used for every round after the first, which runs entirely over the extension." }}
 {{- $gbe = "GateBlockEvaluatorMixed" }}
 {{- end }}
-{{- $makeIn := printf "%s(c.resources.%s.Make(blockSize))" $inVec $inPool }}
-{{- $makeEq := printf "%s(c.resources.memPool.Make(blockSize))" $eqVec }}
+{{- $makeIn := printf "c.resources.%s.Make(blockSize)" $inPool }}
+{{- $makeEq := "c.resources.memPool.Make(blockSize)" }}
 {{- $evalPool := printf ", &c.resources.%s" $inPool }}
 // {{ $state }} is the state of one block of {{ $name }}: the block evaluator of each wire of the
 // level, and an iterator over each unique input and over each wire's eq table, which hold the values

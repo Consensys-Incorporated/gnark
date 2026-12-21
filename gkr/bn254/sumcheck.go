@@ -189,11 +189,11 @@ func (c *zeroCheckClaims) newBlockState(gates []gkr.GateBytecode, blockSize int)
 		eqIts:      make([]fwdDiffIteratorLinear, len(gates)),
 	}
 	for k := range s.inputIts {
-		s.inputIts[k] = newFwdDiffIteratorLinear(fr.Vector(c.resources.memPool.Make(blockSize)), fr.Vector(c.resources.memPool.Make(blockSize)))
+		s.inputIts[k] = newFwdDiffIteratorLinear(c.resources.memPool.Make(blockSize), c.resources.memPool.Make(blockSize))
 	}
 	for w, gate := range gates {
 		s.evaluators[w] = evaluator.NewGateBlockEvaluator(gate, blockSize, &c.resources.memPool)
-		s.eqIts[w] = newFwdDiffIteratorLinear(fr.Vector(c.resources.memPool.Make(blockSize)), fr.Vector(c.resources.memPool.Make(blockSize)))
+		s.eqIts[w] = newFwdDiffIteratorLinear(c.resources.memPool.Make(blockSize), c.resources.memPool.Make(blockSize))
 	}
 	return s
 }
