@@ -127,7 +127,7 @@ type cachedGate struct {
 func (c gateCache) compile(f gkr.GateFunction, nbIn int, field Field) (gkr.SerializableGate, error) {
 	key := gateCacheKey{reflect.ValueOf(f).Pointer(), nbIn}
 	for _, g := range c[key] {
-		if sameGateFunction(f, g.f, nbIn, field) {
+		if areEqual(f, g.f, nbIn, field) {
 			return g.gate, nil
 		}
 	}
