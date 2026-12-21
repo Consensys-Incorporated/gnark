@@ -471,6 +471,24 @@ func TestCompileGateFunction(t *testing.T) {
 	}
 }
 
+// TestGateCacheClosures compiles gates that share a function pointer, two of which differ in their
+// captured constant, and checks each compiled gate's constants and that the cache holds two gates.
+func TestGateCacheClosures(t *testing.T) {
+	gates := make(gateCache)
+	for _, k := range []int64{2, 3, 2} {
+		gate, err := gates.compile(func(api gkr.GateAPI, in ...frontend.Variable) frontend.Variable {
+			return api.Mul(in[0], k)
+		}, 1, bn254())
+		require.NoError(t, err)
+		require.Len(t, gate.Evaluate.Constants, 1, "k = %d", k)
+		assert.Zero(t, gate.Evaluate.Constants[0].Cmp(big.NewInt(k)), "k = %d", k)
+	}
+	require.Len(t, gates, 1)
+	for _, cached := range gates {
+		assert.Len(t, cached, 2)
+	}
+}
+
 func testFitPoly(t *testing.T, name string, f gkr.GateFunction, nbIn, degree, maxDegree int) {
 	t.Run(name, func(t *testing.T) {
 		for _, fd := range testFields() {
