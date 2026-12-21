@@ -7,6 +7,7 @@ import (
 
 	"github.com/consensys/gnark-crypto/field/koalabear"
 	"github.com/consensys/gnark-crypto/field/koalabear/poseidon2"
+	"github.com/consensys/gnark/gkr"
 	gkrkoalabear "github.com/consensys/gnark/gkr/koalabear"
 	"github.com/consensys/gnark/std/internal/keccakref"
 	"github.com/stretchr/testify/assert"
@@ -32,7 +33,8 @@ func TestProveVerify(t *testing.T) {
 
 	states := randomStates(rand.New(rand.NewPCG(1, 2)), 1<<logNbInstances)
 
-	k := cachedKeccakF(t)
+	k, err := New(gkr.KoalaBearE6())
+	require.NoError(t, err)
 	assignment := Assignment[gkrkoalabear.WireAssignment](k, states)
 
 	proof, proverClaims, err := gkrkoalabear.Prove(k.Circuit, k.Schedule, assignment, poseidon2.NewHasher())
@@ -64,7 +66,8 @@ func TestProveVerify(t *testing.T) {
 // BenchmarkProve proves 2¹⁰, 2¹² and 2¹⁴ random permutations over KoalaBear E6.
 func BenchmarkProve(b *testing.B) {
 	rng := rand.New(rand.NewPCG(1, 2))
-	k := cachedKeccakF(b)
+	k, err := New(gkr.KoalaBearE6())
+	require.NoError(b, err)
 	for _, logNbInstances := range []int{10, 12, 14} {
 		states := randomStates(rng, 1<<logNbInstances)
 		b.Run(fmt.Sprintf("2^%d", logNbInstances), func(b *testing.B) {
