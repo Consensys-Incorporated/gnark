@@ -73,9 +73,8 @@ func (g *GateBytecode) EvaluatorSize() int {
 }
 
 // CheckEvaluatorAssumptions returns an error describing the first instruction that breaks an
-// assumption of evaluators over blocks of instances, which branch only on an instruction's first
-// operands and read their inputs in the caller's memory. The current evaluators do not need these
-// assumptions.
+// assumption of the evaluators over blocks of instances, which branch only on an instruction's first
+// operands and read their inputs in the caller's memory.
 func (g *GateBytecode) CheckEvaluatorAssumptions() error {
 	nbRegisters := g.NbRegisters()
 	for i, inst := range g.Instructions {
