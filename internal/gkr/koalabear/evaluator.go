@@ -383,15 +383,13 @@ type GateBlockEvaluator struct {
 	regs     []koalabear.Vector
 	tmp      koalabear.Vector // the scratch of SumExp17, if the gate has one
 	consts   []koalabear.Element
-	nbPushed int                  // number of inputs pushed since the last evaluation
-	pool     *basePolynomial.Pool // pool the owned registers were allocated from, if any
+	nbPushed int // number of inputs pushed since the last evaluation
 }
 
 // NewGateBlockEvaluator creates a block evaluator for the given compiled gate, for blocks of up to blockSize
-// instances. It allocates the registers that it owns, from the element pool if it is given one. It
-// panics if the gate has no inputs, as a gate compiled before registers existed does, or if a constant
-// operand is not where the evaluators read it first.
-func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int, elementPool ...*basePolynomial.Pool) GateBlockEvaluator {
+// instances. It panics if the gate has no inputs, as a gate compiled before registers existed does, or
+// if a constant operand is not where the evaluators read it first.
+func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int) GateBlockEvaluator {
 	if gate.NbIn == 0 {
 		panic("the gate has no inputs: it was compiled by an older gnark")
 	}
@@ -403,21 +401,12 @@ func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int, elementPool ...
 		regs:   make([]koalabear.Vector, gate.NbRegisters()),
 		consts: make([]koalabear.Element, len(gate.Constants)),
 	}
-	if len(elementPool) > 0 {
-		e.pool = elementPool[0]
-	}
-	allocate := func() koalabear.Vector {
-		if e.pool != nil {
-			return e.pool.Make(blockSize)
-		}
-		return make(koalabear.Vector, blockSize)
-	}
 	for r := gate.NbIn; r < len(e.regs); r++ {
-		e.regs[r] = allocate()
+		e.regs[r] = make(koalabear.Vector, blockSize)
 	}
 	for _, inst := range gate.Instructions {
 		if inst.Op == gkr.OpSumExp17 {
-			e.tmp = allocate()
+			e.tmp = make(koalabear.Vector, blockSize)
 			break
 		}
 	}
@@ -425,20 +414,6 @@ func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int, elementPool ...
 		e.consts[i].SetBigInt(constVal)
 	}
 	return e
-}
-
-// Dump returns the registers that the evaluator owns to the pool they were allocated from, if any,
-// and does nothing otherwise. The evaluator must not be used after this.
-func (e *GateBlockEvaluator) Dump() {
-	if e.pool == nil {
-		return
-	}
-	for _, r := range e.regs[e.gate.NbIn:] {
-		e.pool.Dump(r[:cap(r)])
-	}
-	if e.tmp != nil {
-		e.pool.Dump(e.tmp[:cap(e.tmp)])
-	}
 }
 
 // n is the number of instances that Evaluate runs on.
@@ -590,15 +565,13 @@ type GateBlockEvaluatorMixed struct {
 	regs     []extensions.VectorE6
 	tmp      extensions.VectorE6 // the scratch of SumExp17, if the gate has one
 	consts   []koalabear.Element
-	nbPushed int                // number of inputs pushed since the last evaluation
-	pool     *polynomial.PoolE6 // pool the owned registers were allocated from, if any
+	nbPushed int // number of inputs pushed since the last evaluation
 }
 
 // NewGateBlockEvaluatorMixed creates a block evaluator for the given compiled gate, for blocks of up to blockSize
-// instances. It allocates the registers that it owns, from the element pool if it is given one. It
-// panics if the gate has no inputs, as a gate compiled before registers existed does, or if a constant
-// operand is not where the evaluators read it first.
-func NewGateBlockEvaluatorMixed(gate gkr.GateBytecode, blockSize int, elementPool ...*polynomial.PoolE6) GateBlockEvaluatorMixed {
+// instances. It panics if the gate has no inputs, as a gate compiled before registers existed does, or
+// if a constant operand is not where the evaluators read it first.
+func NewGateBlockEvaluatorMixed(gate gkr.GateBytecode, blockSize int) GateBlockEvaluatorMixed {
 	if gate.NbIn == 0 {
 		panic("the gate has no inputs: it was compiled by an older gnark")
 	}
@@ -610,21 +583,12 @@ func NewGateBlockEvaluatorMixed(gate gkr.GateBytecode, blockSize int, elementPoo
 		regs:   make([]extensions.VectorE6, gate.NbRegisters()),
 		consts: make([]koalabear.Element, len(gate.Constants)),
 	}
-	if len(elementPool) > 0 {
-		e.pool = elementPool[0]
-	}
-	allocate := func() extensions.VectorE6 {
-		if e.pool != nil {
-			return e.pool.Make(blockSize)
-		}
-		return make(extensions.VectorE6, blockSize)
-	}
 	for r := gate.NbIn; r < len(e.regs); r++ {
-		e.regs[r] = allocate()
+		e.regs[r] = make(extensions.VectorE6, blockSize)
 	}
 	for _, inst := range gate.Instructions {
 		if inst.Op == gkr.OpSumExp17 {
-			e.tmp = allocate()
+			e.tmp = make(extensions.VectorE6, blockSize)
 			break
 		}
 	}
@@ -632,20 +596,6 @@ func NewGateBlockEvaluatorMixed(gate gkr.GateBytecode, blockSize int, elementPoo
 		e.consts[i].SetBigInt(constVal)
 	}
 	return e
-}
-
-// Dump returns the registers that the evaluator owns to the pool they were allocated from, if any,
-// and does nothing otherwise. The evaluator must not be used after this.
-func (e *GateBlockEvaluatorMixed) Dump() {
-	if e.pool == nil {
-		return
-	}
-	for _, r := range e.regs[e.gate.NbIn:] {
-		e.pool.Dump(r[:cap(r)])
-	}
-	if e.tmp != nil {
-		e.pool.Dump(e.tmp[:cap(e.tmp)])
-	}
 }
 
 // n is the number of instances that Evaluate runs on.

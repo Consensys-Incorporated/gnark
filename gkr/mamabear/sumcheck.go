@@ -170,20 +170,21 @@ func (e *zeroCheckLazyClaims) verifyFinalEval(r []extensions.E3, purportedValue 
 // Each wire has its own eq table with the batching coefficients baked in.
 type zeroCheckClaims struct {
 	zeroCheckBase
-	eqs []polynomial.MultiLinE3 // per-wire interpolation bases for evaluating wire assignments at challenge points
+	eqs         []polynomial.MultiLinE3 // per-wire interpolation bases for evaluating wire assignments at challenge points
+	blockStates *sync.Pool              // of *blockState, for the jobs of roundPolynomialExt, kept for the level's rounds
 }
 
-// blockState is the state of one block of roundPolynomialExt: the block evaluator of each wire of the
-// level, and an iterator over each unique input and over each wire's eq table, which hold the values
-// at the current point.
+// blockState is what a job of roundPolynomialExt works with on a block of instances: the block evaluator
+// of each wire of the level, and an iterator over each unique input and over each wire's eq table,
+// which hold the values at the current point. A state is reused across rounds.
 type blockState struct {
 	evaluators []evaluator.GateBlockEvaluatorMixed // per wire
 	inputIts   []fwdDiffIteratorLinearE3           // per unique input
 	eqIts      []fwdDiffIteratorLinearE3           // per wire
 }
 
-// newBlockState returns the state of a block of roundPolynomialExt, of at most blockSize instances
-// of the level's gates.
+// newBlockState returns a state for blocks of roundPolynomialExt of at most blockSize instances of the
+// level's gates.
 func (c *zeroCheckClaims) newBlockState(gates []gkr.GateBytecode, blockSize int) *blockState {
 	s := &blockState{
 		evaluators: make([]evaluator.GateBlockEvaluatorMixed, len(gates)),
@@ -191,26 +192,13 @@ func (c *zeroCheckClaims) newBlockState(gates []gkr.GateBytecode, blockSize int)
 		eqIts:      make([]fwdDiffIteratorLinearE3, len(gates)),
 	}
 	for k := range s.inputIts {
-		s.inputIts[k] = newFwdDiffIteratorLinearE3(c.resources.memPool.Make(blockSize), c.resources.memPool.Make(blockSize))
+		s.inputIts[k] = newFwdDiffIteratorLinearE3(make([]extensions.E3, blockSize), make([]extensions.E3, blockSize))
 	}
 	for w, gate := range gates {
-		s.evaluators[w] = evaluator.NewGateBlockEvaluatorMixed(gate, blockSize, &c.resources.memPool)
-		s.eqIts[w] = newFwdDiffIteratorLinearE3(c.resources.memPool.Make(blockSize), c.resources.memPool.Make(blockSize))
+		s.evaluators[w] = evaluator.NewGateBlockEvaluatorMixed(gate, blockSize)
+		s.eqIts[w] = newFwdDiffIteratorLinearE3(make([]extensions.E3, blockSize), make([]extensions.E3, blockSize))
 	}
 	return s
-}
-
-// dump returns the memory of the iterators and of the block evaluators to the resources' pools.
-func (s *blockState) dump(r *resources) {
-	for k := range s.inputIts {
-		r.memPool.Dump(s.inputIts[k].step, s.inputIts[k].cur)
-	}
-	for w := range s.eqIts {
-		r.memPool.Dump(s.eqIts[w].step, s.eqIts[w].cur)
-	}
-	for w := range s.evaluators {
-		s.evaluators[w].Dump()
-	}
 }
 
 // roundPolynomialExt computes gⱼ = ∑ₕ ∑ᵥ eqs[v](Xⱼ, h...) · gateᵥ(inputs(Xⱼ, h...)).
@@ -218,41 +206,47 @@ func (s *blockState) dump(r *resources) {
 // The value gⱼ(0) is inferred from the equation gⱼ(0) + gⱼ(1) = gⱼ₋₁(rⱼ₋₁).
 // By convention, g₀ is a constant polynomial equal to the claimed sum.
 // It is used for every round after the first, which runs entirely over the extension.
+// The sum is split into at most one chunk per worker, each computed block by block with a state
+// taken from c.blockStates.
 func (c *zeroCheckClaims) roundPolynomialExt() polynomial.PolynomialE3 {
 	degree := c.resources.circuit.ZeroCheckDegree(c.resources.schedule[c.levelI])
 	sumSize := len(c.eqs[0]) / 2
 	gates := gkrcore.LevelGates(c.resources.circuit, c.resources.schedule[c.levelI])
 	blockSize := min(sumSize, c.blockSize(gates, extensions.BytesE3, extensions.BytesE3))
+	nbWorkers := c.resources.workers.NbWorkers()
+	chunkSize := (sumSize + nbWorkers*blockSize - 1) / (nbWorkers * blockSize) * blockSize
 
 	p := make([]extensions.E3, degree)
 	var mu sync.Mutex
-	computeBlock := func(offset, end int) {
-		blockLen := end - offset
-		s := c.newBlockState(gates, blockSize)
-		defer s.dump(c.resources)
+	computeChunk := func(start, end int) {
+		s := c.blockStates.Get().(*blockState)
+		defer c.blockStates.Put(s)
 		res := make([]extensions.E3, degree)
 
-		for k := range s.inputIts {
-			s.inputIts[k].start(c.input[k], offset, blockLen)
-		}
-		for w := range s.eqIts {
-			s.eqIts[w].start(c.eqs[w], offset, blockLen)
-		}
-		for d := range degree {
-			if d > 0 {
-				for k := range s.inputIts {
-					s.inputIts[k].next()
-				}
-				for w := range s.eqIts {
-					s.eqIts[w].next()
-				}
+		for offset := start; offset < end; offset += blockSize {
+			blockLen := min(blockSize, end-offset)
+			for k := range s.inputIts {
+				s.inputIts[k].start(c.input[k], offset, blockLen)
 			}
 			for w := range s.eqIts {
-				for _, k := range c.inputIndices[w] {
-					s.evaluators[w].PushInput(s.inputIts[k].values)
+				s.eqIts[w].start(c.eqs[w], offset, blockLen)
+			}
+			for d := range degree {
+				if d > 0 {
+					for k := range s.inputIts {
+						s.inputIts[k].next()
+					}
+					for w := range s.eqIts {
+						s.eqIts[w].next()
+					}
 				}
-				term := new(s.eqIts[w].values.InnerProduct(s.evaluators[w].Evaluate()))
-				res[d].Add(&res[d], term)
+				for w := range s.eqIts {
+					for _, k := range c.inputIndices[w] {
+						s.evaluators[w].PushInput(s.inputIts[k].values)
+					}
+					term := new(s.eqIts[w].values.InnerProduct(s.evaluators[w].Evaluate()))
+					res[d].Add(&res[d], term)
+				}
 			}
 		}
 
@@ -263,22 +257,22 @@ func (c *zeroCheckClaims) roundPolynomialExt() polynomial.PolynomialE3 {
 		mu.Unlock()
 	}
 
-	c.resources.workers.Submit(sumSize, computeBlock, blockSize).Wait()
+	c.resources.workers.Submit(sumSize, computeChunk, chunkSize).Wait()
 
 	return p
 }
 
-// blockStateBaseInputs is the state of one block of roundPolynomialBaseInputs: the block evaluator of each wire of the
-// level, and an iterator over each unique input and over each wire's eq table, which hold the values
-// at the current point.
+// blockStateBaseInputs is what a job of roundPolynomialBaseInputs works with on a block of instances: the block evaluator
+// of each wire of the level, and an iterator over each unique input and over each wire's eq table,
+// which hold the values at the current point.
 type blockStateBaseInputs struct {
 	evaluators []evaluator.GateBlockEvaluator // per wire
 	inputIts   []fwdDiffIteratorLinear        // per unique input
 	eqIts      []fwdDiffIteratorLinearE3      // per wire
 }
 
-// newBlockStateBaseInputs returns the state of a block of roundPolynomialBaseInputs, of at most blockSize instances
-// of the level's gates.
+// newBlockStateBaseInputs returns a state for blocks of roundPolynomialBaseInputs of at most blockSize instances of the
+// level's gates.
 func (c *zeroCheckClaims) newBlockStateBaseInputs(gates []gkr.GateBytecode, blockSize int) *blockStateBaseInputs {
 	s := &blockStateBaseInputs{
 		evaluators: make([]evaluator.GateBlockEvaluator, len(gates)),
@@ -286,26 +280,13 @@ func (c *zeroCheckClaims) newBlockStateBaseInputs(gates []gkr.GateBytecode, bloc
 		eqIts:      make([]fwdDiffIteratorLinearE3, len(gates)),
 	}
 	for k := range s.inputIts {
-		s.inputIts[k] = newFwdDiffIteratorLinear(c.resources.baseMemPool.Make(blockSize), c.resources.baseMemPool.Make(blockSize))
+		s.inputIts[k] = newFwdDiffIteratorLinear(make([]mamabear.Element, blockSize), make([]mamabear.Element, blockSize))
 	}
 	for w, gate := range gates {
-		s.evaluators[w] = evaluator.NewGateBlockEvaluator(gate, blockSize, &c.resources.baseMemPool)
-		s.eqIts[w] = newFwdDiffIteratorLinearE3(c.resources.memPool.Make(blockSize), c.resources.memPool.Make(blockSize))
+		s.evaluators[w] = evaluator.NewGateBlockEvaluator(gate, blockSize)
+		s.eqIts[w] = newFwdDiffIteratorLinearE3(make([]extensions.E3, blockSize), make([]extensions.E3, blockSize))
 	}
 	return s
-}
-
-// dump returns the memory of the iterators and of the block evaluators to the resources' pools.
-func (s *blockStateBaseInputs) dump(r *resources) {
-	for k := range s.inputIts {
-		r.baseMemPool.Dump(s.inputIts[k].step, s.inputIts[k].cur)
-	}
-	for w := range s.eqIts {
-		r.memPool.Dump(s.eqIts[w].step, s.eqIts[w].cur)
-	}
-	for w := range s.evaluators {
-		s.evaluators[w].Dump()
-	}
 }
 
 // roundPolynomialBaseInputs computes gⱼ = ∑ₕ ∑ᵥ eqs[v](Xⱼ, h...) · gateᵥ(inputs(Xⱼ, h...)).
@@ -313,41 +294,46 @@ func (s *blockStateBaseInputs) dump(r *resources) {
 // The value gⱼ(0) is inferred from the equation gⱼ(0) + gⱼ(1) = gⱼ₋₁(rⱼ₋₁).
 // By convention, g₀ is a constant polynomial equal to the claimed sum.
 // It is used for the first round, whose input tables are base field columns.
+// The sum is split into at most one chunk per worker, each computed block by block with a state of
+// its own.
 func (c *zeroCheckClaims) roundPolynomialBaseInputs() polynomial.PolynomialE3 {
 	degree := c.resources.circuit.ZeroCheckDegree(c.resources.schedule[c.levelI])
 	sumSize := len(c.eqs[0]) / 2
 	gates := gkrcore.LevelGates(c.resources.circuit, c.resources.schedule[c.levelI])
 	blockSize := min(sumSize, c.blockSize(gates, mamabear.Bytes, extensions.BytesE3))
+	nbWorkers := c.resources.workers.NbWorkers()
+	chunkSize := (sumSize + nbWorkers*blockSize - 1) / (nbWorkers * blockSize) * blockSize
 
 	p := make([]extensions.E3, degree)
 	var mu sync.Mutex
-	computeBlock := func(offset, end int) {
-		blockLen := end - offset
+	computeChunk := func(start, end int) {
 		s := c.newBlockStateBaseInputs(gates, blockSize)
-		defer s.dump(c.resources)
 		res := make([]extensions.E3, degree)
 
-		for k := range s.inputIts {
-			s.inputIts[k].start(c.baseInput[k], offset, blockLen)
-		}
-		for w := range s.eqIts {
-			s.eqIts[w].start(c.eqs[w], offset, blockLen)
-		}
-		for d := range degree {
-			if d > 0 {
-				for k := range s.inputIts {
-					s.inputIts[k].next()
-				}
-				for w := range s.eqIts {
-					s.eqIts[w].next()
-				}
+		for offset := start; offset < end; offset += blockSize {
+			blockLen := min(blockSize, end-offset)
+			for k := range s.inputIts {
+				s.inputIts[k].start(c.baseInput[k], offset, blockLen)
 			}
 			for w := range s.eqIts {
-				for _, k := range c.inputIndices[w] {
-					s.evaluators[w].PushInput(s.inputIts[k].values)
+				s.eqIts[w].start(c.eqs[w], offset, blockLen)
+			}
+			for d := range degree {
+				if d > 0 {
+					for k := range s.inputIts {
+						s.inputIts[k].next()
+					}
+					for w := range s.eqIts {
+						s.eqIts[w].next()
+					}
 				}
-				term := new(s.eqIts[w].values.InnerProductByElement(s.evaluators[w].Evaluate()))
-				res[d].Add(&res[d], term)
+				for w := range s.eqIts {
+					for _, k := range c.inputIndices[w] {
+						s.evaluators[w].PushInput(s.inputIts[k].values)
+					}
+					term := new(s.eqIts[w].values.InnerProductByElement(s.evaluators[w].Evaluate()))
+					res[d].Add(&res[d], term)
+				}
 			}
 		}
 
@@ -358,7 +344,7 @@ func (c *zeroCheckClaims) roundPolynomialBaseInputs() polynomial.PolynomialE3 {
 		mu.Unlock()
 	}
 
-	c.resources.workers.Submit(sumSize, computeBlock, blockSize).Wait()
+	c.resources.workers.Submit(sumSize, computeChunk, chunkSize).Wait()
 
 	return p
 }
@@ -408,6 +394,7 @@ func (c *zeroCheckClaims) roundFold(r extensions.E3) {
 
 // proveFinalEval provides the unique input wire values wᵢ(r₁, ..., rₙ).
 func (c *zeroCheckClaims) proveFinalEval(r []extensions.E3) []extensions.E3 {
+	c.blockStates = nil
 	return c.zeroCheckBase.proveFinalEval(r, c.eqs)
 }
 
@@ -677,6 +664,10 @@ func (r *resources) proveSumcheckLevel(levelI int) sumcheckProof {
 			alpha.Mul(&alpha, &stride)
 		}
 	}
+
+	gates := gkrcore.LevelGates(r.circuit, level)
+	blockSize := min(eqLength/2, claims.blockSize(gates, extensions.BytesE3, extensions.BytesE3))
+	claims.blockStates = &sync.Pool{New: func() any { return claims.newBlockState(gates, blockSize) }}
 
 	return sumcheckProve(&claims, claimedSum, r.transcript)
 }

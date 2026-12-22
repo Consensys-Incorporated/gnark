@@ -78,7 +78,6 @@ type resources struct {
 	nbVars             int
 	assignment         WireAssignment
 	memPool            polynomial.PoolE3
-	baseMemPool        basePolynomial.Pool // base field slices, for the first round's worker scratch
 	workers            *utils.WorkerPool
 	circuit            Circuit
 	schedule           constraint.GkrProvingSchedule
@@ -217,7 +216,6 @@ func Prove[D hash.ArrayBlock[mamabear.Element]](c Circuit, schedule constraint.G
 	r := newResources(c, schedule, nbVars, hasher)
 	r.assignment = assignment
 	r.memPool = polynomial.NewPoolE3()
-	r.baseMemPool = basePolynomial.NewPool()
 	r.workers = utils.NewWorkerPool()
 	defer r.workers.Stop()
 

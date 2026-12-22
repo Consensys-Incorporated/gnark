@@ -11,7 +11,6 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
-	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr/polynomial"
 	"github.com/consensys/gnark/gkr"
 	"github.com/consensys/gnark/internal/gkr/gkrcore"
 	"github.com/consensys/gnark/internal/gkr/gkrtesting"
@@ -56,7 +55,6 @@ func testGates(t *testing.T) []gkr.GateBytecode {
 // 16.
 func TestGateBlockEvaluator(t *testing.T) {
 	gates := testGates(t)
-	pool := polynomial.NewPool()
 
 	for _, n := range []int{testSingle, testBlockSize, testPartial} {
 		t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {
@@ -71,7 +69,7 @@ func TestGateBlockEvaluator(t *testing.T) {
 				}
 
 				single := NewGateEvaluator(gate)
-				block := NewGateBlockEvaluator(gate, testBlockSize, &pool)
+				block := NewGateBlockEvaluator(gate, testBlockSize)
 				block.PushInput(inputs[0])
 				res := block.Evaluate(inputs[1:]...)
 				require.Len(t, res, n)
@@ -84,7 +82,6 @@ func TestGateBlockEvaluator(t *testing.T) {
 					want := single.Evaluate(in...)
 					require.True(t, want.Equal(&res[j]), "gate %d, instance %d", gateI, j)
 				}
-				block.Dump()
 			}
 		})
 	}

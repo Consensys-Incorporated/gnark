@@ -185,15 +185,13 @@ type GateBlockEvaluator struct {
 	regs     []rational.Vector
 	tmp      rational.Vector // the scratch of SumExp17, if the gate has one
 	consts   []rational.Element
-	nbPushed int              // number of inputs pushed since the last evaluation
-	pool     *polynomial.Pool // pool the owned registers were allocated from, if any
+	nbPushed int // number of inputs pushed since the last evaluation
 }
 
 // NewGateBlockEvaluator creates a block evaluator for the given compiled gate, for blocks of up to blockSize
-// instances. It allocates the registers that it owns, from the element pool if it is given one. It
-// panics if the gate has no inputs, as a gate compiled before registers existed does, or if a constant
-// operand is not where the evaluators read it first.
-func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int, elementPool ...*polynomial.Pool) GateBlockEvaluator {
+// instances. It panics if the gate has no inputs, as a gate compiled before registers existed does, or
+// if a constant operand is not where the evaluators read it first.
+func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int) GateBlockEvaluator {
 	if gate.NbIn == 0 {
 		panic("the gate has no inputs: it was compiled by an older gnark")
 	}
@@ -205,21 +203,12 @@ func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int, elementPool ...
 		regs:   make([]rational.Vector, gate.NbRegisters()),
 		consts: make([]rational.Element, len(gate.Constants)),
 	}
-	if len(elementPool) > 0 {
-		e.pool = elementPool[0]
-	}
-	allocate := func() rational.Vector {
-		if e.pool != nil {
-			return e.pool.Make(blockSize)
-		}
-		return make(rational.Vector, blockSize)
-	}
 	for r := gate.NbIn; r < len(e.regs); r++ {
-		e.regs[r] = allocate()
+		e.regs[r] = make(rational.Vector, blockSize)
 	}
 	for _, inst := range gate.Instructions {
 		if inst.Op == gkr.OpSumExp17 {
-			e.tmp = allocate()
+			e.tmp = make(rational.Vector, blockSize)
 			break
 		}
 	}
@@ -227,20 +216,6 @@ func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int, elementPool ...
 		e.consts[i].SetBigInt(constVal)
 	}
 	return e
-}
-
-// Dump returns the registers that the evaluator owns to the pool they were allocated from, if any,
-// and does nothing otherwise. The evaluator must not be used after this.
-func (e *GateBlockEvaluator) Dump() {
-	if e.pool == nil {
-		return
-	}
-	for _, r := range e.regs[e.gate.NbIn:] {
-		e.pool.Dump(r[:cap(r)])
-	}
-	if e.tmp != nil {
-		e.pool.Dump(e.tmp[:cap(e.tmp)])
-	}
 }
 
 // n is the number of instances that Evaluate runs on.

@@ -11,8 +11,6 @@ import (
 
 	"github.com/consensys/gnark-crypto/field/mamabear"
 	"github.com/consensys/gnark-crypto/field/mamabear/extensions"
-	"github.com/consensys/gnark-crypto/field/mamabear/extensions/polynomial"
-	basePolynomial "github.com/consensys/gnark-crypto/field/mamabear/polynomial"
 	"github.com/consensys/gnark/gkr"
 	"github.com/consensys/gnark/internal/gkr/gkrcore"
 	"github.com/consensys/gnark/internal/gkr/gkrtesting"
@@ -57,7 +55,6 @@ func testGates(t *testing.T) []gkr.GateBytecode {
 // 16.
 func TestGateBlockEvaluator(t *testing.T) {
 	gates := testGates(t)
-	pool := basePolynomial.NewPool()
 
 	for _, n := range []int{testSingle, testBlockSize, testPartial} {
 		t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {
@@ -72,7 +69,7 @@ func TestGateBlockEvaluator(t *testing.T) {
 				}
 
 				single := NewGateEvaluator(gate)
-				block := NewGateBlockEvaluator(gate, testBlockSize, &pool)
+				block := NewGateBlockEvaluator(gate, testBlockSize)
 				block.PushInput(inputs[0])
 				res := block.Evaluate(inputs[1:]...)
 				require.Len(t, res, n)
@@ -85,7 +82,6 @@ func TestGateBlockEvaluator(t *testing.T) {
 					want := single.Evaluate(in...)
 					require.True(t, want.Equal(&res[j]), "gate %d, instance %d", gateI, j)
 				}
-				block.Dump()
 			}
 		})
 	}
@@ -94,7 +90,6 @@ func TestGateBlockEvaluator(t *testing.T) {
 // TestGateBlockEvaluatorMixed is TestGateBlockEvaluator for the evaluators over the extension.
 func TestGateBlockEvaluatorMixed(t *testing.T) {
 	gates := testGates(t)
-	pool := polynomial.NewPoolE3()
 
 	for _, n := range []int{testSingle, testBlockSize, testPartial} {
 		t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {
@@ -109,7 +104,7 @@ func TestGateBlockEvaluatorMixed(t *testing.T) {
 				}
 
 				single := NewGateEvaluatorMixed(gate)
-				block := NewGateBlockEvaluatorMixed(gate, testBlockSize, &pool)
+				block := NewGateBlockEvaluatorMixed(gate, testBlockSize)
 				block.PushInput(inputs[0])
 				res := block.Evaluate(inputs[1:]...)
 				require.Len(t, res, n)
@@ -122,7 +117,6 @@ func TestGateBlockEvaluatorMixed(t *testing.T) {
 					want := single.Evaluate(in...)
 					require.True(t, want.Equal(&res[j]), "gate %d, instance %d", gateI, j)
 				}
-				block.Dump()
 			}
 		})
 	}
