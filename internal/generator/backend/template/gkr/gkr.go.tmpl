@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"sync"
 
 	"{{.FieldPackagePath}}"
 	"{{.FieldPackagePath}}/polynomial"
@@ -237,22 +238,17 @@ func Prove{{ $typeParams }}(c Circuit, schedule constraint.GkrProvingSchedule, a
 
 	for wireI := range c {
 		if len(assignment[wireI]) == 0 {
-			const minBlockSize = 64
+			blockSize := min(512, nbInstances)
 			assignment[wireI] = make([]{{ .BaseElementType }}, nbInstances)
+			evaluators := sync.Pool{New: func() any {
+				e := {{ .EvaluatorQualifier }}NewGateBlockEvaluator(c[wireI].Gate.Evaluate, blockSize)
+				return &e
+			}}
 			r.workers.Submit(nbInstances, func(start, end int) {
-				{{- if .Mixed }}
-				gateEval := {{ .EvaluatorQualifier }}NewGateEvaluator(c[wireI].Gate.Evaluate)
-				{{- else }}
-				gateEval := {{ .EvaluatorQualifier }}NewGateEvaluator(c[wireI].Gate.Evaluate, &r.memPool)
-				{{- end }}
-				for instanceI := start; instanceI < end; instanceI++ {
-					for _, inputWireI := range c[wireI].Inputs {
-						gateEval.PushInput(assignment[inputWireI][instanceI])
-					}
-					assignment[wireI][instanceI] = *gateEval.Evaluate()
-				}
-				gateEval.Dump()
-			}, minBlockSize).Wait()
+				e := evaluators.Get().(*{{ .EvaluatorQualifier }}GateBlockEvaluator)
+				defer evaluators.Put(e)
+				assignment.completeWire(e, c, wireI, start, end)
+			}, blockSize).Wait()
 		}
 	}
 
@@ -394,29 +390,27 @@ func Verify{{ $typeParams }}(c Circuit, schedule constraint.GkrProvingSchedule, 
 func (a WireAssignment) Complete(circuit Circuit) WireAssignment {
 
 	nbInstances := a.NumInstances()
-	evaluators := make([]{{ .EvaluatorQualifier }}GateEvaluator, len(circuit))
 
 	for i := range circuit {
 		if len(a[i]) != nbInstances {
 			a[i] = make([]{{ .BaseElementType }}, nbInstances)
 		}
 		if !circuit[i].IsInput() {
-			evaluators[i] = {{ .EvaluatorQualifier }}NewGateEvaluator(circuit[i].Gate.Evaluate)
-		}
-	}
-
-	for i := range nbInstances {
-		for wI := range circuit {
-			if !circuit[wI].IsInput() {
-				for _, in := range circuit[wI].Inputs {
-					evaluators[wI].PushInput(a[in][i])
-				}
-				a[wI][i].Set(evaluators[wI].Evaluate())
-			}
+			e := {{ .EvaluatorQualifier }}NewGateBlockEvaluator(circuit[i].Gate.Evaluate, nbInstances)
+			a.completeWire(&e, circuit, i, 0, nbInstances)
 		}
 	}
 
 	return a
+}
+
+// completeWire computes the values of the non-input wire wI at the instances from start to end, as one
+// block, from the values of its inputs. e is an evaluator of the wire's gate.
+func (a WireAssignment) completeWire(e *{{ .EvaluatorQualifier }}GateBlockEvaluator, circuit Circuit, wI, start, end int) {
+	for _, in := range circuit[wI].Inputs {
+		e.PushInput({{ .BaseFieldPackageName }}.Vector(a[in][start:end]))
+	}
+	copy(a[wI][start:end], e.Evaluate())
 }
 
 // NumInstances returns the number of instances a assigns values to. It panics if a is empty.
