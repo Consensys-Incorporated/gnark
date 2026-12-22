@@ -1,4 +1,4 @@
-{{ $gateEvaluator := "GateBlockEvaluator" }}{{ if .Mixed }}{{ $gateEvaluator = "GateBlockEvaluatorMixed" }}{{ end }}
+{{ $gateEvaluator := "GateEvaluator" }}{{ if .Mixed }}{{ $gateEvaluator = "GateEvaluatorMixed" }}{{ end }}
 import (
 	"errors"
 	"sync"
@@ -712,7 +712,7 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $newIterator := printf "newFwdDiffIteratorLinear%s" .Config.ExtensionSuffix }}
 {{- $inIterator := $iterator }}
 {{- $newInIterator := $newIterator }}
-{{- $gbe := "GateBlockEvaluator" }}
+{{- $ge := "GateEvaluator" }}
 {{- $state := "blockState" }}
 {{- $newState := "newBlockState" }}
 {{- $states := "c.blockStates" }}
@@ -734,7 +734,7 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- else if .Config.Mixed }}
 {{- $name = "roundPolynomialExt" }}
 {{- $use = "\n// It is used for every round after the first, which runs entirely over the extension." }}
-{{- $gbe = "GateBlockEvaluatorMixed" }}
+{{- $ge = "GateEvaluatorMixed" }}
 {{- end }}
 {{- $makeIn := printf "make([]%s, blockSize)" $inElem }}
 {{- $makeEq := printf "make([]%s, blockSize)" .Config.ElementType }}
@@ -742,7 +742,7 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 // of each wire of the level, and an iterator over each unique input and over each wire's eq table,
 // which hold the values at the current point.{{ if not .Base }} A state is reused across rounds.{{ end }}
 type {{ $state }} struct {
-	evaluators []{{ .Config.EvaluatorQualifier }}{{ $gbe }} // per wire
+	evaluators []{{ .Config.EvaluatorQualifier }}{{ $ge }} // per wire
 	inputIts   []{{ $inIterator }}                          // per unique input
 	eqIts      []{{ $iterator }}                            // per wire, none at a single-source level
 }
@@ -751,7 +751,7 @@ type {{ $state }} struct {
 // level's gates, with nbEqs eq iterators.
 func (c *zeroCheckBase) {{ $newState }}(nbEqs, blockSize int) *{{ $state }} {
 	s := &{{ $state }}{
-		evaluators: make([]{{ .Config.EvaluatorQualifier }}{{ $gbe }}, len(c.gates)),
+		evaluators: make([]{{ .Config.EvaluatorQualifier }}{{ $ge }}, len(c.gates)),
 		inputIts:   make([]{{ $inIterator }}, len({{ $inputs }})),
 		eqIts:      make([]{{ $iterator }}, nbEqs),
 	}
@@ -759,7 +759,7 @@ func (c *zeroCheckBase) {{ $newState }}(nbEqs, blockSize int) *{{ $state }} {
 		s.inputIts[k] = {{ $newInIterator }}({{ $makeIn }}, {{ $makeIn }})
 	}
 	for w, gate := range c.gates {
-		s.evaluators[w] = {{ .Config.EvaluatorQualifier }}New{{ $gbe }}(gate, blockSize)
+		s.evaluators[w] = {{ .Config.EvaluatorQualifier }}New{{ $ge }}(gate, blockSize)
 	}
 	for w := range s.eqIts {
 		s.eqIts[w] = {{ $newIterator }}({{ $makeEq }}, {{ $makeEq }})
