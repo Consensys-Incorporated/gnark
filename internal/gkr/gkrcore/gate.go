@@ -146,8 +146,8 @@ func (gc *gateCompiler) recordCommutative(op gkr.GateOp, identity *big.Int, comb
 }
 
 // SumExp17 records (a + b + c)¹⁷ as a single instruction. If any of a, b, c is a constant, the
-// first one found is read first. Constants are not merged. If all three are constants, it is itself a
-// constant.
+// first one found is read first, and a second one last. Constants are not merged. If all three are
+// constants, it is itself a constant.
 func (gc *gateCompiler) SumExp17(a, b, c frontend.Variable) frontend.Variable {
 	aValue, aIsConst := gc.constantValue(a)
 	bValue, bIsConst := gc.constantValue(b)
@@ -162,6 +162,9 @@ func (gc *gateCompiler) SumExp17(a, b, c frontend.Variable) frontend.Variable {
 			operands[0], operands[i] = operands[i], operands[0]
 			break
 		}
+	}
+	if _, ok := gc.constantValue(operands[1]); ok {
+		operands[1], operands[2] = operands[2], operands[1]
 	}
 	return gc.addInstruction(gkr.OpSumExp17, operands...)
 }

@@ -88,7 +88,7 @@ func (g *GateBytecode) CheckEvaluatorAssumptions() error {
 			lastPosition = 0
 		case OpSub:
 			lastPosition = 1
-		case OpMulAcc:
+		case OpMulAcc, OpSumExp17:
 			if int(inst.Inputs[1]) >= nbRegisters {
 				return fmt.Errorf("instruction %d (%s): constant operand at position 1", i, inst.Op)
 			}
