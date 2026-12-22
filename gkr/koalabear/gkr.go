@@ -155,15 +155,16 @@ func (r *resources) verifySkipLevel(levelI int) error {
 
 	for levelWireI, wI := range group.Wires {
 		wire := r.circuit[wI]
-		evaluator := evaluator.NewGateEvaluatorMixed(wire.Gate.Evaluate)
+		evaluator := evaluator.NewGateBlockEvaluatorMixed(wire.Gate.Evaluate, 1)
 		for claimI, src := range group.ClaimSources {
 			for _, inI := range inputIndices[levelWireI] {
-				evaluator.PushInput(finalEval[level.FinalEvalProofIndex(inI, claimI)])
+				evalI := level.FinalEvalProofIndex(inI, claimI)
+				evaluator.PushInput(finalEval[evalI : evalI+1])
 			}
-			gateEval := evaluator.Evaluate()
+			gateEval := evaluator.Evaluate()[0]
 			claimedEval := r.proof[src.Level].finalEvalProof[r.claimValueIndices[wI][claimI]]
-			if !claimedEval.Equal(gateEval) {
-				return fmt.Errorf("level %d wire %d claim %d: claimed eval %v disagrees with gate eval %v", levelI, wI, claimI, &claimedEval, gateEval)
+			if !claimedEval.Equal(&gateEval) {
+				return fmt.Errorf("level %d wire %d claim %d: claimed eval %v disagrees with gate eval %v", levelI, wI, claimI, &claimedEval, &gateEval)
 			}
 		}
 	}

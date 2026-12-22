@@ -1,4 +1,4 @@
-{{ $gateEvaluator := "GateEvaluator" }}{{ if .Mixed }}{{ $gateEvaluator = "GateEvaluatorMixed" }}{{ end }}
+{{ $gateEvaluator := "GateBlockEvaluator" }}{{ if .Mixed }}{{ $gateEvaluator = "GateBlockEvaluatorMixed" }}{{ end }}
 import (
 	"errors"
 	"sync"
@@ -141,15 +141,15 @@ func (e *zeroCheckLazyClaims) verifyFinalEval(r []{{ .ElementType }}, purportedV
 		for _, wI := range group.Wires {
 			wire := e.resources.circuit[wI]
 
-			evaluator := {{ .EvaluatorQualifier }}New{{ $gateEvaluator }}(wire.Gate.Evaluate)
-			for _, v := range gateInputEvals[levelWireI] {
-				evaluator.PushInput(v)
+			evaluator := {{ .EvaluatorQualifier }}New{{ $gateEvaluator }}(wire.Gate.Evaluate, 1)
+			for i := range gateInputEvals[levelWireI] {
+				evaluator.PushInput(gateInputEvals[levelWireI][i : i+1])
 			}
-			gateEval := evaluator.Evaluate()
+			gateEval := evaluator.Evaluate()[0]
 
 			for k := range group.ClaimSources {
 				var term {{ .ElementType }}
-				term.Mul(&eqs[k], gateEval)
+				term.Mul(&eqs[k], &gateEval)
 				claimedEvals = append(claimedEvals, term)
 			}
 			levelWireI++

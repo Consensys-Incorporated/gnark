@@ -31,7 +31,7 @@ func init() {
 
 // circuitEvaluator evaluates all gates in a circuit for one instance
 type circuitEvaluator struct {
-	evaluators []evaluator.GateEvaluator // one evaluator per wire
+	evaluators []evaluator.GateBlockEvaluator // one evaluator per wire
 }
 
 // BlueprintSolve is a BN254-specific blueprint for solving GKR circuit instances.
@@ -70,12 +70,12 @@ func (b *BlueprintSolve) Equal(other constraint.BlueprintComparable) bool {
 func (b *BlueprintSolve) Reset() {
 	b.evaluatorPool.New = func() interface{} {
 		ce := &circuitEvaluator{
-			evaluators: make([]evaluator.GateEvaluator, len(b.Circuit)),
+			evaluators: make([]evaluator.GateBlockEvaluator, len(b.Circuit)),
 		}
 		for wI := range b.Circuit {
 			w := &b.Circuit[wI]
 			if !w.IsInput() {
-				ce.evaluators[wI] = evaluator.NewGateEvaluator(w.Gate.Evaluate)
+				ce.evaluators[wI] = evaluator.NewGateBlockEvaluator(w.Gate.Evaluate, 1)
 			}
 		}
 		return ce
@@ -128,11 +128,11 @@ func (b *BlueprintSolve) Solve(s constraint.Solver[constraint.U64], inst constra
 
 			// Push gate inputs
 			for _, inWI := range w.Inputs {
-				evaluator.PushInput(b.assignments[inWI][instanceI])
+				evaluator.PushInput(fr.Vector(b.assignments[inWI][instanceI : instanceI+1]))
 			}
 
 			// Evaluate the gate
-			b.assignments[wI][instanceI].Set(evaluator.Evaluate())
+			b.assignments[wI][instanceI] = evaluator.Evaluate()[0]
 		}
 	}
 
