@@ -18,12 +18,12 @@ func TestEvaluatorsMatchGateFunctions(t *testing.T) {
 	field := gkr.MamaBearE3()
 
 	gkrtesting.CheckEvaluators(t, field, func(g gkr.GateBytecode, blockSize int) gkrtesting.BlockEvaluator[mamabear.Vector] {
-		e := NewGateBlockEvaluator(g, blockSize)
+		e := NewGateEvaluator(g, blockSize)
 		return &e
 	})
 
 	gkrtesting.CheckEvaluators(t, field, func(g gkr.GateBytecode, blockSize int) gkrtesting.BlockEvaluator[extensions.VectorE3] {
-		e := NewGateBlockEvaluatorMixed(g, blockSize)
+		e := NewGateEvaluatorMixed(g, blockSize)
 		return &e
 	})
 }

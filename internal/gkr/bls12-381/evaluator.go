@@ -13,11 +13,11 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bls12-381/fr"
 )
 
-// GateBlockEvaluator evaluates a compiled gate over blocks of instances: each instruction is a sequence of
+// GateEvaluator evaluates a compiled gate over blocks of instances: each instruction is a sequence of
 // vector method calls over a block. Its registers are slices of at most the block size. The first NbIn are the
 // slices that the caller pushes or passes to Evaluate, which the gate only reads; the evaluator owns the others.
 // The constants are scalars, never registers: a constant operand feeds the scalar form of its operation.
-type GateBlockEvaluator struct {
+type GateEvaluator struct {
 	gate     gkr.GateBytecode
 	regs     []fr.Vector
 	tmp      fr.Vector // the scratch of SumExp17, if the gate has one
@@ -25,17 +25,17 @@ type GateBlockEvaluator struct {
 	nbPushed int // number of inputs pushed since the last evaluation
 }
 
-// NewGateBlockEvaluator creates a block evaluator for the given compiled gate, for blocks of up to blockSize
+// NewGateEvaluator creates a block evaluator for the given compiled gate, for blocks of up to blockSize
 // instances. It panics if the gate has no inputs, as a gate compiled before registers existed does, or
 // if a constant operand is not where the evaluators read it first.
-func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int) GateBlockEvaluator {
+func NewGateEvaluator(gate gkr.GateBytecode, blockSize int) GateEvaluator {
 	if gate.NbIn == 0 {
 		panic("the gate has no inputs: it was compiled by an older gnark")
 	}
 	if err := gate.CheckEvaluatorAssumptions(); err != nil {
 		panic(err)
 	}
-	e := GateBlockEvaluator{
+	e := GateEvaluator{
 		gate:   gate,
 		regs:   make([]fr.Vector, gate.NbRegisters()),
 		consts: make([]fr.Element, len(gate.Constants)),
@@ -56,7 +56,7 @@ func NewGateBlockEvaluator(gate gkr.GateBytecode, blockSize int) GateBlockEvalua
 }
 
 // n is the number of instances that Evaluate runs on.
-func (e *GateBlockEvaluator) n() int {
+func (e *GateEvaluator) n() int {
 	return len(e.regs[0])
 }
 
@@ -64,7 +64,7 @@ func (e *GateBlockEvaluator) n() int {
 // of the block, which the gate only reads.
 // Inputs must be added in order, and the number of inputs must match the gate's NbIn. They must all
 // have the same length, at most the block size.
-func (e *GateBlockEvaluator) PushInput(input fr.Vector) {
+func (e *GateEvaluator) PushInput(input fr.Vector) {
 	if e.nbPushed == e.gate.NbIn {
 		panic(fmt.Sprintf("expected %d inputs, got more", e.gate.NbIn))
 	}
@@ -77,7 +77,7 @@ func (e *GateBlockEvaluator) PushInput(input fr.Vector) {
 // making the evaluator ready for the next evaluation. The gate only reads the inputs, which may overlap.
 // NB! The result is short-lived. It is an input or a register of the evaluator, which the next call
 // may overwrite.
-func (e *GateBlockEvaluator) Evaluate(top ...fr.Vector) fr.Vector {
+func (e *GateEvaluator) Evaluate(top ...fr.Vector) fr.Vector {
 	if e.nbPushed+len(top) != e.gate.NbIn {
 		panic(fmt.Sprintf("expected %d inputs, got %d", e.gate.NbIn, e.nbPushed+len(top)))
 	}
@@ -142,22 +142,22 @@ func (e *GateBlockEvaluator) Evaluate(top ...fr.Vector) fr.Vector {
 }
 
 // isConstant returns whether the operand index names a constant.
-func (e *GateBlockEvaluator) isConstant(index uint16) bool {
+func (e *GateEvaluator) isConstant(index uint16) bool {
 	return int(index) >= len(e.regs)
 }
 
 // operand returns the register that the operand index names.
-func (e *GateBlockEvaluator) operand(index uint16) fr.Vector {
+func (e *GateEvaluator) operand(index uint16) fr.Vector {
 	return e.regs[index]
 }
 
 // constant returns the constant that the operand index names.
-func (e *GateBlockEvaluator) constant(index uint16) *fr.Element {
+func (e *GateEvaluator) constant(index uint16) *fr.Element {
 	return &e.consts[int(index)-len(e.regs)]
 }
 
 // addTo adds the operand in to dst.
-func (e *GateBlockEvaluator) addTo(dst fr.Vector, in uint16) {
+func (e *GateEvaluator) addTo(dst fr.Vector, in uint16) {
 	if e.isConstant(in) {
 		dst.ScalarAdd(dst, e.constant(in))
 	} else {
@@ -166,7 +166,7 @@ func (e *GateBlockEvaluator) addTo(dst fr.Vector, in uint16) {
 }
 
 // add2 sets dst to the sum of the operands in0 and in1, of which in1 is a register.
-func (e *GateBlockEvaluator) add2(dst fr.Vector, in0, in1 uint16) {
+func (e *GateEvaluator) add2(dst fr.Vector, in0, in1 uint16) {
 	if e.isConstant(in0) {
 		dst.ScalarAdd(e.operand(in1), e.constant(in0))
 	} else {
@@ -175,7 +175,7 @@ func (e *GateBlockEvaluator) add2(dst fr.Vector, in0, in1 uint16) {
 }
 
 // mul2 sets dst to the product of the operands in0 and in1, of which in1 is a register.
-func (e *GateBlockEvaluator) mul2(dst fr.Vector, in0, in1 uint16) {
+func (e *GateEvaluator) mul2(dst fr.Vector, in0, in1 uint16) {
 	if e.isConstant(in0) {
 		dst.ScalarMul(e.operand(in1), e.constant(in0))
 	} else {
@@ -184,7 +184,7 @@ func (e *GateBlockEvaluator) mul2(dst fr.Vector, in0, in1 uint16) {
 }
 
 // sub2 sets dst to the operand in0 minus the operand in1, of which at most one is a constant.
-func (e *GateBlockEvaluator) sub2(dst fr.Vector, in0, in1 uint16) {
+func (e *GateEvaluator) sub2(dst fr.Vector, in0, in1 uint16) {
 	switch {
 	case e.isConstant(in0):
 		dst.ScalarSubFrom(e.constant(in0), e.operand(in1))

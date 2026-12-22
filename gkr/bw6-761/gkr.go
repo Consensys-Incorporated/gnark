@@ -147,7 +147,7 @@ func (r *resources) verifySkipLevel(levelI int) error {
 
 	for levelWireI, wI := range group.Wires {
 		wire := r.circuit[wI]
-		evaluator := evaluator.NewGateBlockEvaluator(wire.Gate.Evaluate, 1)
+		evaluator := evaluator.NewGateEvaluator(wire.Gate.Evaluate, 1)
 		for claimI, src := range group.ClaimSources {
 			for _, inI := range inputIndices[levelWireI] {
 				evalI := level.FinalEvalProofIndex(inI, claimI)
@@ -360,11 +360,11 @@ func (a WireAssignment) Complete(circuit Circuit) WireAssignment {
 		}
 		a[wI] = make([]fr.Element, nbInstances)
 		evaluators := sync.Pool{New: func() any {
-			e := evaluator.NewGateBlockEvaluator(circuit[wI].Gate.Evaluate, blockSize)
+			e := evaluator.NewGateEvaluator(circuit[wI].Gate.Evaluate, blockSize)
 			return &e
 		}}
 		workers.Submit(nbInstances, func(start, end int) {
-			e := evaluators.Get().(*evaluator.GateBlockEvaluator)
+			e := evaluators.Get().(*evaluator.GateEvaluator)
 			defer evaluators.Put(e)
 			for _, in := range circuit[wI].Inputs {
 				e.PushInput(fr.Vector(a[in][start:end]))
