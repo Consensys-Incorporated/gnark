@@ -203,47 +203,40 @@ func (c *zeroCheckClaims) newBlockState(gates []gkr.GateBytecode, blockSize int)
 // The polynomial is represented by the evaluations gⱼ(1), gⱼ(2), ..., gⱼ(deg(gⱼ)).
 // The value gⱼ(0) is inferred from the equation gⱼ(0) + gⱼ(1) = gⱼ₋₁(rⱼ₋₁).
 // By convention, g₀ is a constant polynomial equal to the claimed sum.
-// The sum is split into at most one chunk per worker, each computed block by block with a state
-// taken from c.blockStates.
 func (c *zeroCheckClaims) roundPolynomial() polynomial.Polynomial {
 	degree := c.resources.circuit.ZeroCheckDegree(c.resources.schedule[c.levelI])
 	sumSize := len(c.eqs[0]) / 2
 	gates := gkrcore.LevelGates(c.resources.circuit, c.resources.schedule[c.levelI])
 	blockSize := min(sumSize, c.blockSize(gates, fr.Bytes, fr.Bytes))
-	nbWorkers := c.resources.workers.NbWorkers()
-	chunkSize := (sumSize + nbWorkers*blockSize - 1) / (nbWorkers * blockSize) * blockSize
 
 	p := make([]fr.Element, degree)
 	var mu sync.Mutex
-	computeChunk := func(start, end int) {
+	computeBlock := func(start, end int) {
 		s := c.blockStates.Get().(*blockState)
 		defer c.blockStates.Put(s)
 		res := make([]fr.Element, degree)
 
-		for offset := start; offset < end; offset += blockSize {
-			blockLen := min(blockSize, end-offset)
-			for k := range s.inputIts {
-				s.inputIts[k].start(c.input[k], offset, blockLen)
-			}
-			for w := range s.eqIts {
-				s.eqIts[w].start(c.eqs[w], offset, blockLen)
-			}
-			for d := range degree {
-				if d > 0 {
-					for k := range s.inputIts {
-						s.inputIts[k].next()
-					}
-					for w := range s.eqIts {
-						s.eqIts[w].next()
-					}
+		for k := range s.inputIts {
+			s.inputIts[k].start(c.input[k], start, end-start)
+		}
+		for w := range s.eqIts {
+			s.eqIts[w].start(c.eqs[w], start, end-start)
+		}
+		for d := range degree {
+			if d > 0 {
+				for k := range s.inputIts {
+					s.inputIts[k].next()
 				}
 				for w := range s.eqIts {
-					for _, k := range c.inputIndices[w] {
-						s.evaluators[w].PushInput(s.inputIts[k].values)
-					}
-					term := new(s.eqIts[w].values.InnerProduct(s.evaluators[w].Evaluate()))
-					res[d].Add(&res[d], term)
+					s.eqIts[w].next()
 				}
+			}
+			for w := range s.eqIts {
+				for _, k := range c.inputIndices[w] {
+					s.evaluators[w].PushInput(s.inputIts[k].values)
+				}
+				term := new(s.eqIts[w].values.InnerProduct(s.evaluators[w].Evaluate()))
+				res[d].Add(&res[d], term)
 			}
 		}
 
@@ -254,7 +247,7 @@ func (c *zeroCheckClaims) roundPolynomial() polynomial.Polynomial {
 		mu.Unlock()
 	}
 
-	c.resources.workers.Submit(sumSize, computeChunk, chunkSize).Wait()
+	c.resources.workers.Submit(sumSize, computeBlock, blockSize).Wait()
 
 	return p
 }

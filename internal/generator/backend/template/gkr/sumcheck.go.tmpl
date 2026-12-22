@@ -170,6 +170,9 @@ type zeroCheckClaims struct {
 	zeroCheckBase
 	eqs         []polynomial.MultiLin{{ .ExtensionSuffix }} // per-wire interpolation bases for evaluating wire assignments at challenge points
 	blockStates *sync.Pool // of *blockState, for the jobs of roundPolynomial{{ if .Mixed }}Ext{{ end }}, kept for the level's rounds
+	{{- if .Mixed }}
+	blockStatesBaseInputs *sync.Pool // of *blockStateBaseInputs, for the jobs of roundPolynomialBaseInputs
+	{{- end }}
 }
 
 {{ template "zeroCheckRoundPolynomial" dict "Config" . "Base" false }}
@@ -228,6 +231,7 @@ func (c *zeroCheckClaims) roundFold(r {{ .ElementType }}) {
 	}
 	{{- if .Mixed }}
 	c.baseInput = nil
+	c.blockStatesBaseInputs = nil
 	{{- end }}
 }
 
@@ -467,6 +471,10 @@ func (r *resources) proveSumcheckLevel(levelI int) sumcheckProof {
 	gates := gkrcore.LevelGates(r.circuit, level)
 	blockSize := min(eqLength/2, claims.blockSize(gates, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}))
 	claims.blockStates = &sync.Pool{New: func() any { return claims.newBlockState(gates, blockSize) }}
+	{{- if .Mixed }}
+	blockSizeBaseInputs := min(eqLength/2, claims.blockSize(gates, {{ .BaseFieldPackageName }}.Bytes, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}))
+	claims.blockStatesBaseInputs = &sync.Pool{New: func() any { return claims.newBlockStateBaseInputs(gates, blockSizeBaseInputs) }}
+	{{- end }}
 
 	return sumcheckProve(&claims, claimedSum, r.transcript)
 }
@@ -718,6 +726,7 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $gbe := "GateBlockEvaluator" }}
 {{- $state := "blockState" }}
 {{- $newState := "newBlockState" }}
+{{- $states := "c.blockStates" }}
 {{- $innerProduct := "InnerProduct" }}
 {{- $inElem := .Config.ElementType }}
 {{- $inBytes := printf "%s.Bytes%s" .Config.FieldPackageName .Config.ExtensionSuffix }}
@@ -729,6 +738,7 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $newInIterator = "newFwdDiffIteratorLinear" }}
 {{- $state = "blockStateBaseInputs" }}
 {{- $newState = "newBlockStateBaseInputs" }}
+{{- $states = "c.blockStatesBaseInputs" }}
 {{- $innerProduct = "InnerProductByElement" }}
 {{- $inElem = .Config.BaseElementType }}
 {{- $inBytes = printf "%s.Bytes" .Config.BaseFieldPackageName }}
@@ -770,56 +780,40 @@ func (c *zeroCheckClaims) {{ $newState }}(gates []gkr.GateBytecode, blockSize in
 // The polynomial is represented by the evaluations gⱼ(1), gⱼ(2), ..., gⱼ(deg(gⱼ)).
 // The value gⱼ(0) is inferred from the equation gⱼ(0) + gⱼ(1) = gⱼ₋₁(rⱼ₋₁).
 // By convention, g₀ is a constant polynomial equal to the claimed sum.{{ $use }}
-{{- if .Base }}
-// The sum is split into at most one chunk per worker, each computed block by block with a state of
-// its own.
-{{- else }}
-// The sum is split into at most one chunk per worker, each computed block by block with a state
-// taken from c.blockStates.
-{{- end }}
 func (c *zeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Config.ExtensionSuffix }} {
 	degree := c.resources.circuit.ZeroCheckDegree(c.resources.schedule[c.levelI])
 	sumSize := len(c.eqs[0]) / 2
 	gates := gkrcore.LevelGates(c.resources.circuit, c.resources.schedule[c.levelI])
 	blockSize := min(sumSize, c.blockSize(gates, {{ $inBytes }}, {{ .Config.FieldPackageName }}.Bytes{{ .Config.ExtensionSuffix }}))
-	nbWorkers := c.resources.workers.NbWorkers()
-	chunkSize := (sumSize + nbWorkers*blockSize - 1) / (nbWorkers * blockSize) * blockSize
 
 	p := make([]{{ .Config.ElementType }}, degree)
 	var mu sync.Mutex
-	computeChunk := func(start, end int) {
-		{{- if .Base }}
-		s := c.{{ $newState }}(gates, blockSize)
-		{{- else }}
-		s := c.blockStates.Get().(*{{ $state }})
-		defer c.blockStates.Put(s)
-		{{- end }}
+	computeBlock := func(start, end int) {
+		s := {{ $states }}.Get().(*{{ $state }})
+		defer {{ $states }}.Put(s)
 		res := make([]{{ .Config.ElementType }}, degree)
 
-		for offset := start; offset < end; offset += blockSize {
-			blockLen := min(blockSize, end-offset)
-			for k := range s.inputIts {
-				s.inputIts[k].start({{ $inputs }}[k], offset, blockLen)
-			}
-			for w := range s.eqIts {
-				s.eqIts[w].start(c.eqs[w], offset, blockLen)
-			}
-			for d := range degree {
-				if d > 0 {
-					for k := range s.inputIts {
-						s.inputIts[k].next()
-					}
-					for w := range s.eqIts {
-						s.eqIts[w].next()
-					}
+		for k := range s.inputIts {
+			s.inputIts[k].start({{ $inputs }}[k], start, end-start)
+		}
+		for w := range s.eqIts {
+			s.eqIts[w].start(c.eqs[w], start, end-start)
+		}
+		for d := range degree {
+			if d > 0 {
+				for k := range s.inputIts {
+					s.inputIts[k].next()
 				}
 				for w := range s.eqIts {
-					for _, k := range c.inputIndices[w] {
-						s.evaluators[w].PushInput(s.inputIts[k].values)
-					}
-					term := new(s.eqIts[w].values.{{ $innerProduct }}(s.evaluators[w].Evaluate()))
-					res[d].Add(&res[d], term)
+					s.eqIts[w].next()
 				}
+			}
+			for w := range s.eqIts {
+				for _, k := range c.inputIndices[w] {
+					s.evaluators[w].PushInput(s.inputIts[k].values)
+				}
+				term := new(s.eqIts[w].values.{{ $innerProduct }}(s.evaluators[w].Evaluate()))
+				res[d].Add(&res[d], term)
 			}
 		}
 
@@ -830,7 +824,7 @@ func (c *zeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Config.Extensio
 		mu.Unlock()
 	}
 
-	c.resources.workers.Submit(sumSize, computeChunk, chunkSize).Wait()
+	c.resources.workers.Submit(sumSize, computeBlock, blockSize).Wait()
 
 	return p
 }

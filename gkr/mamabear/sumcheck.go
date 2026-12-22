@@ -170,8 +170,9 @@ func (e *zeroCheckLazyClaims) verifyFinalEval(r []extensions.E3, purportedValue 
 // Each wire has its own eq table with the batching coefficients baked in.
 type zeroCheckClaims struct {
 	zeroCheckBase
-	eqs         []polynomial.MultiLinE3 // per-wire interpolation bases for evaluating wire assignments at challenge points
-	blockStates *sync.Pool              // of *blockState, for the jobs of roundPolynomialExt, kept for the level's rounds
+	eqs                   []polynomial.MultiLinE3 // per-wire interpolation bases for evaluating wire assignments at challenge points
+	blockStates           *sync.Pool              // of *blockState, for the jobs of roundPolynomialExt, kept for the level's rounds
+	blockStatesBaseInputs *sync.Pool              // of *blockStateBaseInputs, for the jobs of roundPolynomialBaseInputs
 }
 
 // blockState is what a job of roundPolynomialExt works with on a block of instances: the block evaluator
@@ -206,47 +207,40 @@ func (c *zeroCheckClaims) newBlockState(gates []gkr.GateBytecode, blockSize int)
 // The value gⱼ(0) is inferred from the equation gⱼ(0) + gⱼ(1) = gⱼ₋₁(rⱼ₋₁).
 // By convention, g₀ is a constant polynomial equal to the claimed sum.
 // It is used for every round after the first, which runs entirely over the extension.
-// The sum is split into at most one chunk per worker, each computed block by block with a state
-// taken from c.blockStates.
 func (c *zeroCheckClaims) roundPolynomialExt() polynomial.PolynomialE3 {
 	degree := c.resources.circuit.ZeroCheckDegree(c.resources.schedule[c.levelI])
 	sumSize := len(c.eqs[0]) / 2
 	gates := gkrcore.LevelGates(c.resources.circuit, c.resources.schedule[c.levelI])
 	blockSize := min(sumSize, c.blockSize(gates, extensions.BytesE3, extensions.BytesE3))
-	nbWorkers := c.resources.workers.NbWorkers()
-	chunkSize := (sumSize + nbWorkers*blockSize - 1) / (nbWorkers * blockSize) * blockSize
 
 	p := make([]extensions.E3, degree)
 	var mu sync.Mutex
-	computeChunk := func(start, end int) {
+	computeBlock := func(start, end int) {
 		s := c.blockStates.Get().(*blockState)
 		defer c.blockStates.Put(s)
 		res := make([]extensions.E3, degree)
 
-		for offset := start; offset < end; offset += blockSize {
-			blockLen := min(blockSize, end-offset)
-			for k := range s.inputIts {
-				s.inputIts[k].start(c.input[k], offset, blockLen)
-			}
-			for w := range s.eqIts {
-				s.eqIts[w].start(c.eqs[w], offset, blockLen)
-			}
-			for d := range degree {
-				if d > 0 {
-					for k := range s.inputIts {
-						s.inputIts[k].next()
-					}
-					for w := range s.eqIts {
-						s.eqIts[w].next()
-					}
+		for k := range s.inputIts {
+			s.inputIts[k].start(c.input[k], start, end-start)
+		}
+		for w := range s.eqIts {
+			s.eqIts[w].start(c.eqs[w], start, end-start)
+		}
+		for d := range degree {
+			if d > 0 {
+				for k := range s.inputIts {
+					s.inputIts[k].next()
 				}
 				for w := range s.eqIts {
-					for _, k := range c.inputIndices[w] {
-						s.evaluators[w].PushInput(s.inputIts[k].values)
-					}
-					term := new(s.eqIts[w].values.InnerProduct(s.evaluators[w].Evaluate()))
-					res[d].Add(&res[d], term)
+					s.eqIts[w].next()
 				}
+			}
+			for w := range s.eqIts {
+				for _, k := range c.inputIndices[w] {
+					s.evaluators[w].PushInput(s.inputIts[k].values)
+				}
+				term := new(s.eqIts[w].values.InnerProduct(s.evaluators[w].Evaluate()))
+				res[d].Add(&res[d], term)
 			}
 		}
 
@@ -257,7 +251,7 @@ func (c *zeroCheckClaims) roundPolynomialExt() polynomial.PolynomialE3 {
 		mu.Unlock()
 	}
 
-	c.resources.workers.Submit(sumSize, computeChunk, chunkSize).Wait()
+	c.resources.workers.Submit(sumSize, computeBlock, blockSize).Wait()
 
 	return p
 }
@@ -294,46 +288,40 @@ func (c *zeroCheckClaims) newBlockStateBaseInputs(gates []gkr.GateBytecode, bloc
 // The value gⱼ(0) is inferred from the equation gⱼ(0) + gⱼ(1) = gⱼ₋₁(rⱼ₋₁).
 // By convention, g₀ is a constant polynomial equal to the claimed sum.
 // It is used for the first round, whose input tables are base field columns.
-// The sum is split into at most one chunk per worker, each computed block by block with a state of
-// its own.
 func (c *zeroCheckClaims) roundPolynomialBaseInputs() polynomial.PolynomialE3 {
 	degree := c.resources.circuit.ZeroCheckDegree(c.resources.schedule[c.levelI])
 	sumSize := len(c.eqs[0]) / 2
 	gates := gkrcore.LevelGates(c.resources.circuit, c.resources.schedule[c.levelI])
 	blockSize := min(sumSize, c.blockSize(gates, mamabear.Bytes, extensions.BytesE3))
-	nbWorkers := c.resources.workers.NbWorkers()
-	chunkSize := (sumSize + nbWorkers*blockSize - 1) / (nbWorkers * blockSize) * blockSize
 
 	p := make([]extensions.E3, degree)
 	var mu sync.Mutex
-	computeChunk := func(start, end int) {
-		s := c.newBlockStateBaseInputs(gates, blockSize)
+	computeBlock := func(start, end int) {
+		s := c.blockStatesBaseInputs.Get().(*blockStateBaseInputs)
+		defer c.blockStatesBaseInputs.Put(s)
 		res := make([]extensions.E3, degree)
 
-		for offset := start; offset < end; offset += blockSize {
-			blockLen := min(blockSize, end-offset)
-			for k := range s.inputIts {
-				s.inputIts[k].start(c.baseInput[k], offset, blockLen)
-			}
-			for w := range s.eqIts {
-				s.eqIts[w].start(c.eqs[w], offset, blockLen)
-			}
-			for d := range degree {
-				if d > 0 {
-					for k := range s.inputIts {
-						s.inputIts[k].next()
-					}
-					for w := range s.eqIts {
-						s.eqIts[w].next()
-					}
+		for k := range s.inputIts {
+			s.inputIts[k].start(c.baseInput[k], start, end-start)
+		}
+		for w := range s.eqIts {
+			s.eqIts[w].start(c.eqs[w], start, end-start)
+		}
+		for d := range degree {
+			if d > 0 {
+				for k := range s.inputIts {
+					s.inputIts[k].next()
 				}
 				for w := range s.eqIts {
-					for _, k := range c.inputIndices[w] {
-						s.evaluators[w].PushInput(s.inputIts[k].values)
-					}
-					term := new(s.eqIts[w].values.InnerProductByElement(s.evaluators[w].Evaluate()))
-					res[d].Add(&res[d], term)
+					s.eqIts[w].next()
 				}
+			}
+			for w := range s.eqIts {
+				for _, k := range c.inputIndices[w] {
+					s.evaluators[w].PushInput(s.inputIts[k].values)
+				}
+				term := new(s.eqIts[w].values.InnerProductByElement(s.evaluators[w].Evaluate()))
+				res[d].Add(&res[d], term)
 			}
 		}
 
@@ -344,7 +332,7 @@ func (c *zeroCheckClaims) roundPolynomialBaseInputs() polynomial.PolynomialE3 {
 		mu.Unlock()
 	}
 
-	c.resources.workers.Submit(sumSize, computeChunk, chunkSize).Wait()
+	c.resources.workers.Submit(sumSize, computeBlock, blockSize).Wait()
 
 	return p
 }
@@ -390,6 +378,7 @@ func (c *zeroCheckClaims) roundFold(r extensions.E3) {
 		}
 	}
 	c.baseInput = nil
+	c.blockStatesBaseInputs = nil
 }
 
 // proveFinalEval provides the unique input wire values wᵢ(r₁, ..., rₙ).
@@ -668,6 +657,8 @@ func (r *resources) proveSumcheckLevel(levelI int) sumcheckProof {
 	gates := gkrcore.LevelGates(r.circuit, level)
 	blockSize := min(eqLength/2, claims.blockSize(gates, extensions.BytesE3, extensions.BytesE3))
 	claims.blockStates = &sync.Pool{New: func() any { return claims.newBlockState(gates, blockSize) }}
+	blockSizeBaseInputs := min(eqLength/2, claims.blockSize(gates, mamabear.Bytes, extensions.BytesE3))
+	claims.blockStatesBaseInputs = &sync.Pool{New: func() any { return claims.newBlockStateBaseInputs(gates, blockSizeBaseInputs) }}
 
 	return sumcheckProve(&claims, claimedSum, r.transcript)
 }
