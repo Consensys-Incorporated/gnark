@@ -7,7 +7,6 @@ package gkrbw6761
 
 import (
 	"fmt"
-	"sync"
 
 	"github.com/consensys/gnark/gkr"
 
@@ -127,53 +126,6 @@ func (e *GateEvaluator) Evaluate(top ...fr.Element) *fr.Element {
 	e.nbPushed = 0
 
 	return res
-}
-
-// GateEvaluatorPool manages a pool of gate evaluators for a specific gate type.
-// The evaluators allocate their element slices from the polynomial.Pool the pool was given, if any.
-type GateEvaluatorPool struct {
-	gate        gkr.GateBytecode
-	lock        sync.Mutex
-	available   []*GateEvaluator
-	elementPool []*polynomial.Pool
-}
-
-func NewGateEvaluatorPool(gate gkr.GateBytecode, elementPool ...*polynomial.Pool) *GateEvaluatorPool {
-	return &GateEvaluatorPool{
-		gate:        gate,
-		elementPool: elementPool,
-	}
-}
-
-func (gep *GateEvaluatorPool) Get() *GateEvaluator {
-	gep.lock.Lock()
-	if n := len(gep.available); n > 0 {
-		e := gep.available[n-1]
-		gep.available = gep.available[:n-1]
-		gep.lock.Unlock()
-		return e
-	}
-	gep.lock.Unlock()
-
-	e := NewGateEvaluator(gep.gate, gep.elementPool...)
-	return &e
-}
-
-func (gep *GateEvaluatorPool) Put(e *GateEvaluator) {
-	gep.lock.Lock()
-	gep.available = append(gep.available, e)
-	gep.lock.Unlock()
-}
-
-// DumpAll dumps all available evaluators' memory back to the pool. It is not to be used after that.
-// NB! User must ensure all evaluators have been put back in the pool to prevent memory leaks.
-func (gep *GateEvaluatorPool) DumpAll() {
-	gep.lock.Lock()
-	defer gep.lock.Unlock()
-	for _, e := range gep.available {
-		e.Dump()
-	}
-	gep.available = nil
 }
 
 // GateBlockEvaluator evaluates a compiled gate over blocks of instances: each instruction is a sequence of
