@@ -168,11 +168,7 @@ func (e *zeroCheckLazyClaims) verifyFinalEval(r []{{ .ElementType }}, purportedV
 // Each wire has its own eq table with the batching coefficients baked in.
 type zeroCheckClaims struct {
 	zeroCheckBase
-	eqs         []polynomial.MultiLin{{ .ExtensionSuffix }} // per-wire interpolation bases for evaluating wire assignments at challenge points
-	blockStates *sync.Pool // of *blockState, for the jobs of roundPolynomial{{ if .Mixed }}Ext{{ end }}, kept for the level's rounds
-	{{- if .Mixed }}
-	blockStatesBaseInputs *sync.Pool // of *blockStateBaseInputs, for the jobs of roundPolynomialBaseInputs
-	{{- end }}
+	eqs []polynomial.MultiLin{{ .ExtensionSuffix }} // per-wire interpolation bases for evaluating wire assignments at challenge points
 }
 
 {{ template "zeroCheckRoundPolynomial" dict "Config" . "Base" false }}
@@ -237,7 +233,6 @@ func (c *zeroCheckClaims) roundFold(r {{ .ElementType }}) {
 
 // proveFinalEval provides the unique input wire values wᵢ(r₁, ..., rₙ).
 func (c *zeroCheckClaims) proveFinalEval(r []{{ .ElementType }}) []{{ .ElementType }} {
-	c.blockStates = nil
 	return c.zeroCheckBase.proveFinalEval(r, c.eqs)
 }
 
@@ -293,25 +288,40 @@ type zeroCheckBase struct {
 	resources          *resources
 	input              []polynomial.MultiLin{{ .ExtensionSuffix }} // UniqueGateInputs order
 	inputIndices       [][]int               // [wireInLevel][gateInputJ] → index in input
-	gateEvaluatorPools []*{{ .EvaluatorQualifier }}{{ $gateEvaluator }}Pool
+	gates              []gkr.GateBytecode    // per wire in the level
+	blockSize          int                   // the number of instances per job of roundPolynomial{{ if .Mixed }}Ext{{ end }}
+	blockStates        *sync.Pool            // of *blockState, for the jobs of roundPolynomial{{ if .Mixed }}Ext{{ end }}, kept for the level's rounds
 	{{- if .Mixed }}
 	baseInput              []basePolynomial.MultiLin // the assignment's columns in UniqueGateInputs order, while the first round runs on them
-	baseGateEvaluatorPools []*{{ .EvaluatorQualifier }}GateEvaluatorPool
+	blockSizeBaseInputs    int                       // the number of instances per job of roundPolynomialBaseInputs
+	blockStatesBaseInputs  *sync.Pool                // of *blockStateBaseInputs, for the jobs of roundPolynomialBaseInputs
 	{{- end }}
 }
 
-// blockSize returns the largest multiple of 16, and at least 16, such that the working set of a block
+// maxBlockSize returns the largest multiple of 16, and at least 16, such that the working set of a block
 // of instances in a round kernel fits the cache budget: the inputs and their steps, the eq values
 // and their steps, the registers of the level's largest gate that are not its inputs, and one result
-// vector. gates are the level's gates. The inputs and the gates' registers are of inputSize bytes, and
-// the eq values of eqSize.
-func (c *zeroCheckBase) blockSize(gates []gkr.GateBytecode, inputSize, eqSize int) int {
+// vector. The eq values are those of nbEqs tables, or of a single table without steps if nbEqs is 0.
+// The inputs and the gates' registers are of inputSize bytes, and the eq values of eqSize.
+func (c *zeroCheckBase) maxBlockSize(nbEqs, inputSize, eqSize int) int {
 	maxOtherRegisters := 0
-	for _, gate := range gates {
+	for _, gate := range c.gates {
 		maxOtherRegisters = max(maxOtherRegisters, gate.NbRegisters()-gate.NbIn)
 	}
-	perInstance := 2*len(c.input)*inputSize + 2*len(gates)*eqSize + (maxOtherRegisters+1)*inputSize
+	perInstance := 2*len(c.input)*inputSize + max(1, 2*nbEqs)*eqSize + (maxOtherRegisters+1)*inputSize
 	return max(16, cacheBudget/perInstance/16*16)
+}
+
+// initBlockStates sets the block sizes of the round kernels and their pools of block states. The
+// kernels step nbEqs eq tables: one per wire, or none at a single-source level.
+func (c *zeroCheckBase) initBlockStates(nbEqs int) {
+	sumSize := 1 << c.resources.nbVars / 2
+	c.blockSize = min(sumSize, c.maxBlockSize(nbEqs, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}))
+	c.blockStates = &sync.Pool{New: func() any { return c.newBlockState(nbEqs, c.blockSize) }}
+	{{- if .Mixed }}
+	c.blockSizeBaseInputs = min(sumSize, c.maxBlockSize(nbEqs, {{ .BaseFieldPackageName }}.Bytes, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}))
+	c.blockStatesBaseInputs = &sync.Pool{New: func() any { return c.newBlockStateBaseInputs(nbEqs, c.blockSizeBaseInputs) }}
+	{{- end }}
 }
 
 func (c *zeroCheckBase) varsNum() int {
@@ -354,6 +364,7 @@ func (c *zeroCheckBase) foldInputParallel(i int, r *{{ .ElementType }}) func(sta
 // collects the unique input evaluations, and releases all pooled memory.
 // extraPolys is the level-type-specific slice (eqs or suffixEq) to dump.
 func (c *zeroCheckBase) proveFinalEval(r []{{ .ElementType }}, extraPolys []polynomial.MultiLin{{ .ExtensionSuffix }}) []{{ .ElementType }} {
+	c.blockStates = nil
 	c.resources.outgoingEvalPoints[c.levelI] = [][]{{ .ElementType }}{r}
 	evaluations := make([]{{ .ElementType }}, len(c.input))
 	for i := range c.input {
@@ -370,19 +381,11 @@ func (c *zeroCheckBase) proveFinalEval(r []{{ .ElementType }}, extraPolys []poly
 	for i := range extraPolys {
 		c.resources.memPool.Dump(extraPolys[i])
 	}
-	for _, pool := range c.gateEvaluatorPools {
-		pool.DumpAll()
-	}
-	{{- if .Mixed }}
-	for _, pool := range c.baseGateEvaluatorPools {
-		pool.DumpAll()
-	}
-	{{- end }}
 	return evaluations
 }
 
 // init sets the folding coefficient, sets up the input multilinears,
-// and builds gate evaluator pools — the steps common to all sumcheck-family provers.
+// and collects the level's gates — the steps common to all sumcheck-family provers.
 func (c *zeroCheckBase) init(r *resources, levelI int, foldingCoeff {{ .ElementType }}) {
 	c.levelI = levelI
 	c.resources = r
@@ -403,17 +406,7 @@ func (c *zeroCheckBase) init(r *resources, levelI int, foldingCoeff {{ .ElementT
 	}
 	c.inputIndices = inputIndices
 
-	gates := gkrcore.LevelGates(r.circuit, level)
-	c.gateEvaluatorPools = make([]*{{ .EvaluatorQualifier }}{{ $gateEvaluator }}Pool, len(gates))
-	{{- if .Mixed }}
-	c.baseGateEvaluatorPools = make([]*{{ .EvaluatorQualifier }}GateEvaluatorPool, len(gates))
-	{{- end }}
-	for levelWireI, gate := range gates {
-		c.gateEvaluatorPools[levelWireI] = {{ .EvaluatorQualifier }}New{{ $gateEvaluator }}Pool(gate, &r.memPool)
-		{{- if .Mixed }}
-		c.baseGateEvaluatorPools[levelWireI] = {{ .EvaluatorQualifier }}NewGateEvaluatorPool(gate)
-		{{- end }}
-	}
+	c.gates = gkrcore.LevelGates(r.circuit, level)
 }
 
 func (r *resources) proveSumcheckLevel(levelI int) sumcheckProof {
@@ -424,7 +417,7 @@ func (r *resources) proveSumcheckLevel(levelI int) sumcheckProof {
 
 	level := r.schedule[levelI]
 	eqLength := 1 << r.nbVars
-	claims.eqs = make([]polynomial.MultiLin{{ .ExtensionSuffix }}, len(claims.gateEvaluatorPools))
+	claims.eqs = make([]polynomial.MultiLin{{ .ExtensionSuffix }}, len(claims.gates))
 	var alpha {{ .ElementType }}
 	alpha.SetOne()
 	levelWireI := 0
@@ -468,13 +461,7 @@ func (r *resources) proveSumcheckLevel(levelI int) sumcheckProof {
 		}
 	}
 
-	gates := gkrcore.LevelGates(r.circuit, level)
-	blockSize := min(eqLength/2, claims.blockSize(gates, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}))
-	claims.blockStates = &sync.Pool{New: func() any { return claims.newBlockState(gates, blockSize) }}
-	{{- if .Mixed }}
-	blockSizeBaseInputs := min(eqLength/2, claims.blockSize(gates, {{ .BaseFieldPackageName }}.Bytes, {{ .FieldPackageName }}.Bytes{{ .ExtensionSuffix }}))
-	claims.blockStatesBaseInputs = &sync.Pool{New: func() any { return claims.newBlockStateBaseInputs(gates, blockSizeBaseInputs) }}
-	{{- end }}
+	claims.initBlockStates(len(claims.gates))
 
 	return sumcheckProve(&claims, claimedSum, r.transcript)
 }
@@ -586,6 +573,7 @@ func (c *singleSourceZeroCheckClaims) roundFold(r {{ .ElementType }}) {
 	}
 	{{- if .Mixed }}
 	c.baseInput = nil
+	c.blockStatesBaseInputs = nil
 	{{- end }}
 	if len(c.suffixEq) > 2 {
 		c.suffixEq = c.suffixEq[:len(c.suffixEq)/2]
@@ -660,6 +648,7 @@ func (r *resources) proveSingleSourceZeroCheckLevel(levelI int) sumcheckProof {
 	q := r.outgoingEvalPoints[src.Level][src.OutgoingClaimIndex]
 	claims.suffixEq = r.buildSuffixEq(q)
 	claims.q = q
+	claims.initBlockStates(0)
 
 	return sumcheckProve(&claims, claimedSum, r.transcript)
 }
@@ -729,7 +718,7 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $states := "c.blockStates" }}
 {{- $innerProduct := "InnerProduct" }}
 {{- $inElem := .Config.ElementType }}
-{{- $inBytes := printf "%s.Bytes%s" .Config.FieldPackageName .Config.ExtensionSuffix }}
+{{- $blockSize := "c.blockSize" }}
 {{- if .Base }}
 {{- $name = "roundPolynomialBaseInputs" }}
 {{- $use = "\n// It is used for the first round, whose input tables are base field columns." }}
@@ -741,7 +730,7 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 {{- $states = "c.blockStatesBaseInputs" }}
 {{- $innerProduct = "InnerProductByElement" }}
 {{- $inElem = .Config.BaseElementType }}
-{{- $inBytes = printf "%s.Bytes" .Config.BaseFieldPackageName }}
+{{- $blockSize = "c.blockSizeBaseInputs" }}
 {{- else if .Config.Mixed }}
 {{- $name = "roundPolynomialExt" }}
 {{- $use = "\n// It is used for every round after the first, which runs entirely over the extension." }}
@@ -755,22 +744,24 @@ func (r *resources) verifySingleSourceZeroCheckLevel(levelI int) error {
 type {{ $state }} struct {
 	evaluators []{{ .Config.EvaluatorQualifier }}{{ $gbe }} // per wire
 	inputIts   []{{ $inIterator }}                          // per unique input
-	eqIts      []{{ $iterator }}                            // per wire
+	eqIts      []{{ $iterator }}                            // per wire, none at a single-source level
 }
 
 // {{ $newState }} returns a state for blocks of {{ $name }} of at most blockSize instances of the
-// level's gates.
-func (c *zeroCheckClaims) {{ $newState }}(gates []gkr.GateBytecode, blockSize int) *{{ $state }} {
+// level's gates, with nbEqs eq iterators.
+func (c *zeroCheckBase) {{ $newState }}(nbEqs, blockSize int) *{{ $state }} {
 	s := &{{ $state }}{
-		evaluators: make([]{{ .Config.EvaluatorQualifier }}{{ $gbe }}, len(gates)),
+		evaluators: make([]{{ .Config.EvaluatorQualifier }}{{ $gbe }}, len(c.gates)),
 		inputIts:   make([]{{ $inIterator }}, len({{ $inputs }})),
-		eqIts:      make([]{{ $iterator }}, len(gates)),
+		eqIts:      make([]{{ $iterator }}, nbEqs),
 	}
 	for k := range s.inputIts {
 		s.inputIts[k] = {{ $newInIterator }}({{ $makeIn }}, {{ $makeIn }})
 	}
-	for w, gate := range gates {
+	for w, gate := range c.gates {
 		s.evaluators[w] = {{ .Config.EvaluatorQualifier }}New{{ $gbe }}(gate, blockSize)
+	}
+	for w := range s.eqIts {
 		s.eqIts[w] = {{ $newIterator }}({{ $makeEq }}, {{ $makeEq }})
 	}
 	return s
@@ -783,8 +774,6 @@ func (c *zeroCheckClaims) {{ $newState }}(gates []gkr.GateBytecode, blockSize in
 func (c *zeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Config.ExtensionSuffix }} {
 	degree := c.resources.circuit.ZeroCheckDegree(c.resources.schedule[c.levelI])
 	sumSize := len(c.eqs[0]) / 2
-	gates := gkrcore.LevelGates(c.resources.circuit, c.resources.schedule[c.levelI])
-	blockSize := min(sumSize, c.blockSize(gates, {{ $inBytes }}, {{ .Config.FieldPackageName }}.Bytes{{ .Config.ExtensionSuffix }}))
 
 	p := make([]{{ .Config.ElementType }}, degree)
 	var mu sync.Mutex
@@ -824,7 +813,7 @@ func (c *zeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Config.Extensio
 		mu.Unlock()
 	}
 
-	c.resources.workers.Submit(sumSize, computeBlock, blockSize).Wait()
+	c.resources.workers.Submit(sumSize, computeBlock, {{ $blockSize }}).Wait()
 
 	return p
 }
@@ -834,23 +823,21 @@ func (c *zeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Config.Extensio
 {{- $name := "roundPolynomial" }}
 {{- $use := "" }}
 {{- $inputs := "c.input" }}
-{{- $inElem := .Config.ElementType }}
-{{- $pools := "c.gateEvaluatorPools" }}
-{{- $ge := "GateEvaluator" }}
-{{- $set := "Set" }}
-{{- $add := "Add" }}
+{{- $state := "blockState" }}
+{{- $states := "c.blockStates" }}
+{{- $blockSize := "c.blockSize" }}
+{{- $innerProduct := "InnerProduct" }}
 {{- if .Base }}
 {{- $name = "roundPolynomialBaseInputs" }}
 {{- $use = "\n// It is used for the first round, whose input tables are base field columns." }}
 {{- $inputs = "c.baseInput" }}
-{{- $inElem = .Config.BaseElementType }}
-{{- $pools = "c.baseGateEvaluatorPools" }}
-{{- $set = "SetElement" }}
-{{- $add = "AddElement" }}
+{{- $state = "blockStateBaseInputs" }}
+{{- $states = "c.blockStatesBaseInputs" }}
+{{- $blockSize = "c.blockSizeBaseInputs" }}
+{{- $innerProduct = "InnerProductByElement" }}
 {{- else if .Config.Mixed }}
 {{- $name = "roundPolynomialExt" }}
 {{- $use = "\n// It is used for every round after the first, which runs entirely over the extension." }}
-{{- $ge = "GateEvaluatorMixed" }}
 {{- end }}
 // {{ $name }} computes g'ⱼ(1), ..., g'ⱼ(d) where d is the gate degree.
 // g'ⱼ(m) = ∑ₕ suffixEq[j+1][h] · ∑_w αʷ · gate_w(inputs at (m, h))
@@ -859,8 +846,7 @@ func (c *zeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Config.Extensio
 func (c *singleSourceZeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Config.ExtensionSuffix }} {
 	level := c.resources.schedule[c.levelI].(*constraint.GkrSingleSourceZeroCheckLevel)
 	degree := c.resources.circuit.ZeroCheckDegree(level)
-	nbUniqueInputs := len({{ $inputs }})
-	nbWires := len(c.gateEvaluatorPools)
+	nbWires := len(c.gates)
 
 	// The second half of suffixEq is the eq segment for this round
 	eqSegment := c.suffixEq[len(c.suffixEq)/2:]
@@ -869,53 +855,28 @@ func (c *singleSourceZeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Con
 	p := make([]{{ .Config.ElementType }}, degree)
 	var mu sync.Mutex
 	computeAll := func(start, end int) {
-		var step {{ $inElem }}
-
-		evaluators := make([]*{{ .Config.EvaluatorQualifier }}{{ $ge }}, nbWires)
-		for w := range nbWires {
-			evaluators[w] = {{ $pools }}[w].Get()
-		}
-		defer func() {
-			for w := range nbWires {
-				{{ $pools }}[w].Put(evaluators[w])
-			}
-		}()
-
+		s := {{ $states }}.Get().(*{{ $state }})
+		defer {{ $states }}.Put(s)
 		res := make([]{{ .Config.ElementType }}, degree)
+		eq := {{ .Config.FieldPackageName }}.Vector{{ .Config.ExtensionSuffix }}(eqSegment[start:end])
 
-		// Input evaluations at m=1,2,...,degree
-		inputEvals := make([]{{ $inElem }}, degree*nbUniqueInputs)
-
-		for h := start; h < end; h++ {
-			evalAt1Index := sumSize + h
-			for k := range nbUniqueInputs {
-				inputEvals[k].Set(&{{ $inputs }}[k][evalAt1Index])
-				step.Sub(&inputEvals[k], &{{ $inputs }}[k][h])
-				for d := 1; d < degree; d++ {
-					inputEvals[d*nbUniqueInputs+k].Add(&inputEvals[(d-1)*nbUniqueInputs+k], &step)
+		for k := range s.inputIts {
+			s.inputIts[k].start({{ $inputs }}[k], start, end-start)
+		}
+		for d := range degree {
+			if d > 0 {
+				for k := range s.inputIts {
+					s.inputIts[k].next()
 				}
 			}
-
-			iIndex := 0
-			nextIIndex := nbUniqueInputs
-			for d := range degree {
-				// Horner accumulation: gate₀ + α·(gate₁ + α·(... + α·gate_{W-1}))
-				for _, inputI := range c.inputIndices[nbWires-1] {
-					evaluators[nbWires-1].PushInput(inputEvals[iIndex+inputI])
+			// Horner accumulation: gate₀ + α·(gate₁ + α·(... + α·gate_{W-1}))
+			for w := nbWires - 1; w >= 0; w-- {
+				for _, k := range c.inputIndices[w] {
+					s.evaluators[w].PushInput(s.inputIts[k].values)
 				}
-				var wireSum {{ .Config.ElementType }}
-				wireSum.{{ $set }}(evaluators[nbWires-1].Evaluate())
-				for w := nbWires - 2; w >= 0; w-- {
-					wireSum.Mul(&wireSum, &c.foldingCoeff)
-					for _, inputI := range c.inputIndices[w] {
-						evaluators[w].PushInput(inputEvals[iIndex+inputI])
-					}
-					wireSum.{{ $add }}(&wireSum, evaluators[w].Evaluate())
-				}
-
-				wireSum.Mul(&wireSum, &eqSegment[h])
-				res[d].Add(&res[d], &wireSum)
-				iIndex, nextIIndex = nextIIndex, nextIIndex+nbUniqueInputs
+				term := new(eq.{{ $innerProduct }}(s.evaluators[w].Evaluate()))
+				res[d].Mul(&res[d], &c.foldingCoeff)
+				res[d].Add(&res[d], term)
 			}
 		}
 		mu.Lock()
@@ -925,12 +886,7 @@ func (c *singleSourceZeroCheckClaims) {{ $name }}() polynomial.Polynomial{{ .Con
 		mu.Unlock()
 	}
 
-	const minBlockSize = 64
-	if sumSize < minBlockSize {
-		computeAll(0, sumSize)
-	} else {
-		c.resources.workers.Submit(sumSize, computeAll, minBlockSize).Wait()
-	}
+	c.resources.workers.Submit(sumSize, computeAll, {{ $blockSize }}).Wait()
 
 	return p
 }
