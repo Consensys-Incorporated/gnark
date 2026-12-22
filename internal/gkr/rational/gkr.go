@@ -212,21 +212,7 @@ func Prove(c Circuit, schedule constraint.GkrProvingSchedule, assignment WireAss
 	r.workers = utils.NewWorkerPool()
 	defer r.workers.Stop()
 
-	for wireI := range c {
-		if len(assignment[wireI]) == 0 {
-			blockSize := min(512, nbInstances)
-			assignment[wireI] = make([]rational.Element, nbInstances)
-			evaluators := sync.Pool{New: func() any {
-				e := NewGateBlockEvaluator(c[wireI].Gate.Evaluate, blockSize)
-				return &e
-			}}
-			r.workers.Submit(nbInstances, func(start, end int) {
-				e := evaluators.Get().(*GateBlockEvaluator)
-				defer evaluators.Put(e)
-				assignment.completeWire(e, c, wireI, start, end)
-			}, blockSize).Wait()
-		}
-	}
+	assignment.Complete(c)
 
 	r.proof = make(Proof, len(schedule)+1)
 
@@ -358,31 +344,35 @@ func Verify(c Circuit, schedule constraint.GkrProvingSchedule, logNbInstances in
 	return r.claims, nil
 }
 
-// Complete the circuit evaluation from input values
+// Complete computes the values of the wires that have none, from those of their inputs. It modifies a
+// and returns it. Every input wire of the circuit must have values. Complete trusts the values already
+// in a: it neither recomputes nor checks them, even if they are inconsistent with the wires' gates.
 func (a WireAssignment) Complete(circuit Circuit) WireAssignment {
-
 	nbInstances := a.NumInstances()
+	blockSize := min(512, nbInstances)
+	workers := utils.NewWorkerPool()
+	defer workers.Stop()
 
-	for i := range circuit {
-		if len(a[i]) != nbInstances {
-			a[i] = make([]rational.Element, nbInstances)
+	for wI := range circuit {
+		if len(a[wI]) != 0 {
+			continue
 		}
-		if !circuit[i].IsInput() {
-			e := NewGateBlockEvaluator(circuit[i].Gate.Evaluate, nbInstances)
-			a.completeWire(&e, circuit, i, 0, nbInstances)
-		}
+		a[wI] = make([]rational.Element, nbInstances)
+		evaluators := sync.Pool{New: func() any {
+			e := NewGateBlockEvaluator(circuit[wI].Gate.Evaluate, blockSize)
+			return &e
+		}}
+		workers.Submit(nbInstances, func(start, end int) {
+			e := evaluators.Get().(*GateBlockEvaluator)
+			defer evaluators.Put(e)
+			for _, in := range circuit[wI].Inputs {
+				e.PushInput(rational.Vector(a[in][start:end]))
+			}
+			copy(a[wI][start:end], e.Evaluate())
+		}, blockSize).Wait()
 	}
 
 	return a
-}
-
-// completeWire computes the values of the non-input wire wI at the instances from start to end, as one
-// block, from the values of its inputs. e is an evaluator of the wire's gate.
-func (a WireAssignment) completeWire(e *GateBlockEvaluator, circuit Circuit, wI, start, end int) {
-	for _, in := range circuit[wI].Inputs {
-		e.PushInput(rational.Vector(a[in][start:end]))
-	}
-	copy(a[wI][start:end], e.Evaluate())
 }
 
 // NumInstances returns the number of instances a assigns values to. It panics if a is empty.
