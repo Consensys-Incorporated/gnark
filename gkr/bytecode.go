@@ -66,12 +66,6 @@ func (g *GateBytecode) NbRegisters() int {
 	return res
 }
 
-// EvaluatorSize returns the scratch size a gateEvaluator needs to evaluate this
-// gate: one slot per register and per constant.
-func (g *GateBytecode) EvaluatorSize() int {
-	return g.NbRegisters() + g.NbConstants()
-}
-
 // CheckEvaluatorAssumptions returns an error describing the first instruction that breaks an
 // assumption of the evaluators over blocks of instances, which branch only on an instruction's first
 // operands and read their inputs in the caller's memory.
@@ -114,7 +108,7 @@ func (g *GateBytecode) ResultRegister() uint16 {
 
 // EstimateDegree returns an upper bound on the degree of the gate
 func (g *GateBytecode) EstimateDegree() int {
-	deg := make([]int, g.EvaluatorSize())
+	deg := make([]int, g.NbRegisters()+g.NbConstants())
 	for i := range g.NbIn {
 		deg[i] = 1
 	}
