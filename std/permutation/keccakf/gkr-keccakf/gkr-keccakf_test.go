@@ -31,7 +31,7 @@ func randomStates(rng *rand.Rand, nbInstances int) [][25]uint64 {
 func TestProveVerify(t *testing.T) {
 	const logNbInstances = 2
 
-	states := randomStates(rand.New(rand.NewPCG(1, 2)), 1<<logNbInstances)
+	states := randomStates(rand.New(rand.NewPCG(1, 2)), 1<<logNbInstances) //#nosec G404 weak rng is fine here
 
 	k, err := New(gkr.KoalaBearE6())
 	require.NoError(t, err)
@@ -65,7 +65,7 @@ func TestProveVerify(t *testing.T) {
 
 // BenchmarkProve proves 2¹⁰, 2¹² and 2¹⁴ random permutations over KoalaBear E6.
 func BenchmarkProve(b *testing.B) {
-	rng := rand.New(rand.NewPCG(1, 2))
+	rng := rand.New(rand.NewPCG(1, 2)) //#nosec G404 weak rng is fine here
 	k, err := New(gkr.KoalaBearE6())
 	require.NoError(b, err)
 	for _, logNbInstances := range []int{10, 12, 14} {
