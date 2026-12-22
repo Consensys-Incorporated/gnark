@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"sync"
 
 	"github.com/consensys/gnark-crypto/field/koalabear"
 	"github.com/consensys/gnark-crypto/field/koalabear/extensions"
@@ -221,18 +222,17 @@ func Prove[D hash.ArrayBlock[koalabear.Element]](c Circuit, schedule constraint.
 
 	for wireI := range c {
 		if len(assignment[wireI]) == 0 {
-			const minBlockSize = 64
+			blockSize := min(512, nbInstances)
 			assignment[wireI] = make([]koalabear.Element, nbInstances)
+			evaluators := sync.Pool{New: func() any {
+				e := evaluator.NewGateBlockEvaluator(c[wireI].Gate.Evaluate, blockSize)
+				return &e
+			}}
 			r.workers.Submit(nbInstances, func(start, end int) {
-				gateEval := evaluator.NewGateEvaluator(c[wireI].Gate.Evaluate)
-				for instanceI := start; instanceI < end; instanceI++ {
-					for _, inputWireI := range c[wireI].Inputs {
-						gateEval.PushInput(assignment[inputWireI][instanceI])
-					}
-					assignment[wireI][instanceI] = *gateEval.Evaluate()
-				}
-				gateEval.Dump()
-			}, minBlockSize).Wait()
+				e := evaluators.Get().(*evaluator.GateBlockEvaluator)
+				defer evaluators.Put(e)
+				assignment.completeWire(e, c, wireI, start, end)
+			}, blockSize).Wait()
 		}
 	}
 
@@ -370,29 +370,27 @@ func Verify[D hash.ArrayBlock[koalabear.Element]](c Circuit, schedule constraint
 func (a WireAssignment) Complete(circuit Circuit) WireAssignment {
 
 	nbInstances := a.NumInstances()
-	evaluators := make([]evaluator.GateEvaluator, len(circuit))
 
 	for i := range circuit {
 		if len(a[i]) != nbInstances {
 			a[i] = make([]koalabear.Element, nbInstances)
 		}
 		if !circuit[i].IsInput() {
-			evaluators[i] = evaluator.NewGateEvaluator(circuit[i].Gate.Evaluate)
-		}
-	}
-
-	for i := range nbInstances {
-		for wI := range circuit {
-			if !circuit[wI].IsInput() {
-				for _, in := range circuit[wI].Inputs {
-					evaluators[wI].PushInput(a[in][i])
-				}
-				a[wI][i].Set(evaluators[wI].Evaluate())
-			}
+			e := evaluator.NewGateBlockEvaluator(circuit[i].Gate.Evaluate, nbInstances)
+			a.completeWire(&e, circuit, i, 0, nbInstances)
 		}
 	}
 
 	return a
+}
+
+// completeWire computes the values of the non-input wire wI at the instances from start to end, as one
+// block, from the values of its inputs. e is an evaluator of the wire's gate.
+func (a WireAssignment) completeWire(e *evaluator.GateBlockEvaluator, circuit Circuit, wI, start, end int) {
+	for _, in := range circuit[wI].Inputs {
+		e.PushInput(koalabear.Vector(a[in][start:end]))
+	}
+	copy(a[wI][start:end], e.Evaluate())
 }
 
 // NumInstances returns the number of instances a assigns values to. It panics if a is empty.
