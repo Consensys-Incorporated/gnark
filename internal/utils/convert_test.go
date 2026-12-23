@@ -4,10 +4,12 @@
 package utils
 
 import (
+	"math"
 	"math/big"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFromInterfaceValidFormats(t *testing.T) {
@@ -27,4 +29,15 @@ func TestFromInterfaceValidFormats(t *testing.T) {
 	_ = FromInterface(*big.NewInt(42))
 	_ = FromInterface("8000")
 
+}
+
+func TestUint64SliceSliceToIntSliceSlice(t *testing.T) {
+	res, err := Uint64SliceSliceToIntSliceSlice([][]uint64{{0, math.MaxInt - 1}, {}})
+	require.NoError(t, err)
+	require.Equal(t, [][]int{{0, math.MaxInt - 1}, {}}, res)
+
+	for _, v := range []uint64{math.MaxInt, math.MaxInt + 1, math.MaxUint64} {
+		_, err := Uint64SliceSliceToIntSliceSlice([][]uint64{{1}, {2, v}})
+		require.Error(t, err)
+	}
 }
