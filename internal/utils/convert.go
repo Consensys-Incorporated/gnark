@@ -4,6 +4,7 @@
 package utils
 
 import (
+	"fmt"
 	"math"
 	"math/big"
 	"reflect"
@@ -92,18 +93,20 @@ func IntSliceSliceToUint64SliceSlice(in [][]int) [][]uint64 {
 	return res
 }
 
-func Uint64SliceSliceToIntSliceSlice(in [][]uint64) [][]int {
+// Uint64SliceSliceToIntSliceSlice converts in to a slice of int slices. It
+// returns an error if a value is not smaller than [math.MaxInt].
+func Uint64SliceSliceToIntSliceSlice(in [][]uint64) ([][]int, error) {
 	res := make([][]int, len(in))
 	for i := range in {
 		res[i] = make([]int, len(in[i]))
 		for j := range in[i] {
 			if in[i][j] >= math.MaxInt {
-				panic("too large")
+				return nil, fmt.Errorf("value %d at [%d][%d] is too large", in[i][j], i, j)
 			}
 			res[i][j] = int(in[i][j])
 		}
 	}
-	return res
+	return res, nil
 }
 
 // ForceUint32 converts an object that may have been a uint64, or a uint32, to a uint32.

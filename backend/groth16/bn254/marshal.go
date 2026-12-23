@@ -193,7 +193,13 @@ func (vk *VerifyingKey) readFrom(r io.Reader, raw bool) (int64, error) {
 		}
 	}
 
-	vk.PublicAndCommitmentCommitted = utils.Uint64SliceSliceToIntSliceSlice(publicCommitted)
+	var err error
+	if vk.PublicAndCommitmentCommitted, err = utils.Uint64SliceSliceToIntSliceSlice(publicCommitted); err != nil {
+		return dec.BytesRead(), fmt.Errorf("public and commitment committed indexes: %w", err)
+	}
+	if err = vk.checkCommittedIndexes(); err != nil {
+		return dec.BytesRead(), err
+	}
 
 	var n int64
 	vk.CommitmentKeys = nil

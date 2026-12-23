@@ -8,6 +8,8 @@ package groth16
 import (
 	curve "github.com/consensys/gnark-crypto/ecc/bls12-377"
 
+	"github.com/consensys/gnark-crypto/ecc/bls12-377/fr"
+
 	"github.com/consensys/gnark-crypto/ecc/bls12-377/fr/fft"
 
 	"github.com/consensys/gnark-crypto/ecc/bls12-377/fr/pedersen"
@@ -16,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"bytes"
+	"math"
 	"math/big"
 
 	"github.com/leanovate/gopter"
@@ -89,6 +93,13 @@ func TestVerifyingKeySerialization(t *testing.T) {
 
 			if withCommitment {
 				vk.PublicAndCommitmentCommitted = test_utils.Random2DIntSlice(5, 10) // TODO: Use gopter randomization
+				for i, committed := range vk.PublicAndCommitmentCommitted {
+					// commit only to public inputs and previous commitments
+					nbKnown := nbWires - 1 - len(vk.PublicAndCommitmentCommitted) + i
+					for j := range committed {
+						committed[j] = 1 + committed[j]%nbKnown
+					}
+				}
 				bases := make([][]curve.G1Affine, len(vk.PublicAndCommitmentCommitted))
 				elem := p1
 				for i := 0; i < len(vk.PublicAndCommitmentCommitted); i++ {
@@ -125,6 +136,56 @@ func TestVerifyingKeySerialization(t *testing.T) {
 	))
 
 	properties.TestingRun(t, gopter.ConsoleReporter(false))
+}
+
+func TestVerifyingKeyCommittedIndexes(t *testing.T) {
+	_, _, p, q := curve.Generators()
+
+	for _, tc := range []struct {
+		name      string
+		nbK       int
+		committed [][]int
+		valid     bool
+	}{
+		// 6 K points and 2 commitments: 1..3 are public inputs, 4 is commitment 0
+		{"commitment to previous commitment", 6, [][]int{{1, 3}, {2, 4}}, true},
+		{"constant wire", 6, [][]int{{0}, {1}}, false},
+		{"commitment to itself", 6, [][]int{{4}, {1}}, false},
+		{"out of range", 6, [][]int{{1}, {5}}, false},
+		{"larger than int", 6, [][]int{{1}, {math.MaxInt}}, false},
+		{"too few K points", 2, [][]int{{}, {}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vk VerifyingKey
+			vk.G1.Alpha, vk.G1.Beta, vk.G1.Delta = p, p, p
+			vk.G2.Beta, vk.G2.Delta, vk.G2.Gamma = q, q, q
+			vk.G1.K = make([]curve.G1Affine, tc.nbK)
+			vk.PublicAndCommitmentCommitted = tc.committed
+			vk.CommitmentKeys = []pedersen.VerifyingKey{{G: q, GSigmaNeg: q}, {G: q, GSigmaNeg: q}}
+			require.NoError(t, vk.Precompute())
+
+			var buf bytes.Buffer
+			_, err := vk.WriteTo(&buf)
+			require.NoError(t, err)
+			var read VerifyingKey
+			_, err = read.ReadFrom(&buf)
+			if tc.valid {
+				require.NoError(t, err)
+				require.Equal(t, vk, read)
+			} else {
+				assert.Error(t, err)
+			}
+
+			// the proof is invalid, but a valid key gets as far as the commitment check
+			proof := Proof{Ar: p, Krs: p, Bs: q, Commitments: []curve.G1Affine{p, p}, CommitmentPok: p}
+			err = Verify(&proof, &vk, make(fr.Vector, max(tc.nbK-3, 0)))
+			if tc.valid {
+				require.ErrorContains(t, err, "proof rejected")
+			} else {
+				require.ErrorContains(t, err, "invalid")
+			}
+		})
+	}
 }
 
 func TestProvingKeySerialization(t *testing.T) {
