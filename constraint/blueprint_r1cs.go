@@ -22,15 +22,20 @@ func (b *BlueprintGenericR1C) CompressR1C(c *R1C, to *[]uint32) {
 	nbInputs := 4 + 2*(len(c.L)+len(c.R)+len(c.O))
 	(*to) = append((*to), uint32(nbInputs))
 	(*to) = append((*to), uint32(len(c.L)), uint32(len(c.R)), uint32(len(c.O)))
-	for _, t := range c.L {
-		(*to) = append((*to), uint32(t.CoeffID()), uint32(t.WireID()))
+	compressTerms := func(l LinearExpression) {
+		for _, t := range l {
+			wireID := t.VID
+			if t.IsConstant() {
+				// a constant returned by ToCanonicalVariable has no wire. In a R1C it is
+				// a coefficient of the ONE wire, which has index 0.
+				wireID = 0
+			}
+			(*to) = append((*to), t.CID, wireID)
+		}
 	}
-	for _, t := range c.R {
-		(*to) = append((*to), uint32(t.CoeffID()), uint32(t.WireID()))
-	}
-	for _, t := range c.O {
-		(*to) = append((*to), uint32(t.CoeffID()), uint32(t.WireID()))
-	}
+	compressTerms(c.L)
+	compressTerms(c.R)
+	compressTerms(c.O)
 }
 
 func (b *BlueprintGenericR1C) DecompressR1C(c *R1C, inst Instruction) {
