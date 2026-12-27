@@ -284,8 +284,8 @@ func testWithSchedule(t *testing.T, circuit gkrcore.RawCircuit, schedule constra
 		fr.Vector(insAssignment[i]).MustSetRandom()
 	}
 
-	fullAssignment := make(WireAssignment, len(circuit))
 	for _, numEvals := range []int{2, maxSize} {
+		fullAssignment := make(WireAssignment, len(circuit))
 		for i := range ins {
 			fullAssignment[ins[i]] = insAssignment[i][:numEvals]
 		}
@@ -656,14 +656,6 @@ func newTestCase(path string) (*TestCase, error) {
 	}
 
 	fullAssignment.Complete(circuit)
-
-	for i := range circuit {
-		if outputSet[i] {
-			if err = gkrtesting.SliceEquals(inOutAssignment[i], fullAssignment[i]); err != nil {
-				return nil, fmt.Errorf("assignment mismatch: %v", err)
-			}
-		}
-	}
 
 	tCase = &TestCase{
 		FullAssignment:  fullAssignment,

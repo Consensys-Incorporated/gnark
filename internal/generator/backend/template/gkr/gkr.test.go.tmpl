@@ -302,8 +302,8 @@ func testWithSchedule(t *testing.T, circuit gkrcore.RawCircuit, schedule constra
 		{{ .BaseFieldPackageName }}.Vector(insAssignment[i]).MustSetRandom()
 	}
 
-	fullAssignment := make(WireAssignment, len(circuit))
 	for _, numEvals := range []int{2, maxSize} {
+		fullAssignment := make(WireAssignment, len(circuit))
 		for i := range ins {
 			fullAssignment[ins[i]] = insAssignment[i][:numEvals]
 		}

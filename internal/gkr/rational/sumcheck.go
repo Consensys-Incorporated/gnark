@@ -140,15 +140,15 @@ func (e *zeroCheckLazyClaims) verifyFinalEval(r []rational.Element, purportedVal
 		for _, wI := range group.Wires {
 			wire := e.resources.circuit[wI]
 
-			evaluator := NewGateEvaluator(wire.Gate.Evaluate)
-			for _, v := range gateInputEvals[levelWireI] {
-				evaluator.PushInput(v)
+			evaluator := NewGateBlockEvaluator(wire.Gate.Evaluate, 1)
+			for i := range gateInputEvals[levelWireI] {
+				evaluator.PushInput(gateInputEvals[levelWireI][i : i+1])
 			}
-			gateEval := evaluator.Evaluate()
+			gateEval := evaluator.Evaluate()[0]
 
 			for k := range group.ClaimSources {
 				var term rational.Element
-				term.Mul(&eqs[k], gateEval)
+				term.Mul(&eqs[k], &gateEval)
 				claimedEvals = append(claimedEvals, term)
 			}
 			levelWireI++

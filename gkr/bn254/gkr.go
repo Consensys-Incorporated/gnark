@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"sync"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr/polynomial"
@@ -146,15 +147,16 @@ func (r *resources) verifySkipLevel(levelI int) error {
 
 	for levelWireI, wI := range group.Wires {
 		wire := r.circuit[wI]
-		evaluator := evaluator.NewGateEvaluator(wire.Gate.Evaluate)
+		evaluator := evaluator.NewGateBlockEvaluator(wire.Gate.Evaluate, 1)
 		for claimI, src := range group.ClaimSources {
 			for _, inI := range inputIndices[levelWireI] {
-				evaluator.PushInput(finalEval[level.FinalEvalProofIndex(inI, claimI)])
+				evalI := level.FinalEvalProofIndex(inI, claimI)
+				evaluator.PushInput(finalEval[evalI : evalI+1])
 			}
-			gateEval := evaluator.Evaluate()
+			gateEval := evaluator.Evaluate()[0]
 			claimedEval := r.proof[src.Level].finalEvalProof[r.claimValueIndices[wI][claimI]]
-			if !claimedEval.Equal(gateEval) {
-				return fmt.Errorf("level %d wire %d claim %d: claimed eval %v disagrees with gate eval %v", levelI, wI, claimI, &claimedEval, gateEval)
+			if !claimedEval.Equal(&gateEval) {
+				return fmt.Errorf("level %d wire %d claim %d: claimed eval %v disagrees with gate eval %v", levelI, wI, claimI, &claimedEval, &gateEval)
 			}
 		}
 	}
@@ -211,22 +213,7 @@ func Prove(c Circuit, schedule constraint.GkrProvingSchedule, assignment WireAss
 	r.workers = utils.NewWorkerPool()
 	defer r.workers.Stop()
 
-	for wireI := range c {
-		if len(assignment[wireI]) == 0 {
-			const minBlockSize = 64
-			assignment[wireI] = make([]fr.Element, nbInstances)
-			r.workers.Submit(nbInstances, func(start, end int) {
-				gateEval := evaluator.NewGateEvaluator(c[wireI].Gate.Evaluate, &r.memPool)
-				for instanceI := start; instanceI < end; instanceI++ {
-					for _, inputWireI := range c[wireI].Inputs {
-						gateEval.PushInput(assignment[inputWireI][instanceI])
-					}
-					assignment[wireI][instanceI] = *gateEval.Evaluate()
-				}
-				gateEval.Dump()
-			}, minBlockSize).Wait()
-		}
-	}
+	assignment.Complete(c)
 
 	r.proof = make(Proof, len(schedule)+1)
 
@@ -358,30 +345,32 @@ func Verify(c Circuit, schedule constraint.GkrProvingSchedule, logNbInstances in
 	return r.claims, nil
 }
 
-// Complete the circuit evaluation from input values
+// Complete computes the values of the wires that have none, from those of their inputs. It modifies a
+// and returns it. Every input wire of the circuit must have values. Complete trusts the values already
+// in a: it neither recomputes nor checks them, even if they are inconsistent with the wires' gates.
 func (a WireAssignment) Complete(circuit Circuit) WireAssignment {
-
 	nbInstances := a.NumInstances()
-	evaluators := make([]evaluator.GateEvaluator, len(circuit))
+	blockSize := min(512, nbInstances)
+	workers := utils.NewWorkerPool()
+	defer workers.Stop()
 
-	for i := range circuit {
-		if len(a[i]) != nbInstances {
-			a[i] = make([]fr.Element, nbInstances)
+	for wI := range circuit {
+		if len(a[wI]) != 0 {
+			continue
 		}
-		if !circuit[i].IsInput() {
-			evaluators[i] = evaluator.NewGateEvaluator(circuit[i].Gate.Evaluate)
-		}
-	}
-
-	for i := range nbInstances {
-		for wI := range circuit {
-			if !circuit[wI].IsInput() {
-				for _, in := range circuit[wI].Inputs {
-					evaluators[wI].PushInput(a[in][i])
-				}
-				a[wI][i].Set(evaluators[wI].Evaluate())
+		a[wI] = make([]fr.Element, nbInstances)
+		evaluators := sync.Pool{New: func() any {
+			e := evaluator.NewGateBlockEvaluator(circuit[wI].Gate.Evaluate, blockSize)
+			return &e
+		}}
+		workers.Submit(nbInstances, func(start, end int) {
+			e := evaluators.Get().(*evaluator.GateBlockEvaluator)
+			defer evaluators.Put(e)
+			for _, in := range circuit[wI].Inputs {
+				e.PushInput(fr.Vector(a[in][start:end]))
 			}
-		}
+			copy(a[wI][start:end], e.Evaluate())
+		}, blockSize).Wait()
 	}
 
 	return a

@@ -283,14 +283,6 @@ func newTestCase(path string) (*TestCase, error) {
 
 	fullAssignment.Complete(circuit)
 
-	for i := range circuit {
-		if outputSet[i] {
-			if err = gkrtesting.SliceEquals(inOutAssignment[i], fullAssignment[i]); err != nil {
-				return nil, fmt.Errorf("assignment mismatch: %v", err)
-			}
-		}
-	}
-
 	tCase = &TestCase{
 		FullAssignment:  fullAssignment,
 		InOutAssignment: inOutAssignment,
