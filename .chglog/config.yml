@@ -4,6 +4,7 @@ info:
   title: CHANGELOG
   repository_url: https://github.com/Consensys/gnark
 options:
+  sort: semver
   commits:
     # filters:
     #   Type:
@@ -18,6 +19,7 @@ options:
       CI: CI
       Ci: CI
       chore: Chore
+      deps: Chore
       doc: Docs
       docs: Docs
       feat: Feat
@@ -26,7 +28,9 @@ options:
       refactor: Refactor
       test: Test
   header:
-    pattern: "^(\\w*)(?:\\(([\\w\\$\\.\\-\\*\\s]*)\\))?\\:\\s(.*)$"
+    # Keep this permissive: commits that don't match are left out without a warning.
+    # Without a "type:" prefix, the first word becomes the group title.
+    pattern: "^([^\\s(:!]+)(?:\\(([^)]*)\\))*!?:?\\s+(.*)$"
     pattern_maps:
       - Type
       - Scope
