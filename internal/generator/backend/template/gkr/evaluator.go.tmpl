@@ -8,23 +8,23 @@ import (
 	{{- end }}
 )
 
-{{ template "gateBlockEvaluator" dict "Config" . "Mixed" false }}
+{{ template "gateEvaluator" dict "Config" . "Mixed" false }}
 {{- if .Mixed }}
 
-{{ template "gateBlockEvaluator" dict "Config" . "Mixed" true }}
+{{ template "gateEvaluator" dict "Config" . "Mixed" true }}
 {{- end }}
 
-{{ define "gateBlockEvaluator" }}
+{{ define "gateEvaluator" }}
 {{- $base := .Config.BaseElementType }}
 {{- $elem := $base }}
 {{- $vec := printf "%s.Vector" .Config.BaseFieldPackageName }}
-{{- $ge := "GateBlockEvaluator" }}
+{{- $ge := "GateEvaluator" }}
 {{- $scalarMul := "ScalarMul" }}
 {{- $el := "" }}
 {{- if .Mixed }}
 {{- $elem = .Config.ElementType }}
 {{- $vec = printf "%s.Vector%s" .Config.FieldPackageName .Config.ExtensionSuffix }}
-{{- $ge = "GateBlockEvaluatorMixed" }}
+{{- $ge = "GateEvaluatorMixed" }}
 {{- $scalarMul = "ScalarMulByElement" }}
 {{- $el = "Element" }}
 {{- end }}

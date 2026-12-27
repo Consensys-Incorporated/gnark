@@ -18,7 +18,7 @@ func TestEvaluatorsMatchGateFunctions(t *testing.T) {
 	field := gkr.PrimeField(ecc.BW6_761.ScalarField())
 
 	gkrtesting.CheckEvaluators(t, field, func(g gkr.GateBytecode, blockSize int) gkrtesting.BlockEvaluator[fr.Vector] {
-		e := NewGateBlockEvaluator(g, blockSize)
+		e := NewGateEvaluator(g, blockSize)
 		return &e
 	})
 }

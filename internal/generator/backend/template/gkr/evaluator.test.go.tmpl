@@ -17,9 +17,9 @@ func TestEvaluatorsMatchGateFunctions(t *testing.T) {
 	{{- else }}
 	field := {{ .FieldDescription }}
 	{{- end }}
-	{{ template "check" dict "Vector" (print .BaseFieldPackageName ".Vector") "Evaluator" "GateBlockEvaluator" }}
+	{{ template "check" dict "Vector" (print .BaseFieldPackageName ".Vector") "Evaluator" "GateEvaluator" }}
 	{{- if .Mixed }}
-	{{ template "check" dict "Vector" (print .FieldPackageName ".Vector" .ExtensionSuffix) "Evaluator" "GateBlockEvaluatorMixed" }}
+	{{ template "check" dict "Vector" (print .FieldPackageName ".Vector" .ExtensionSuffix) "Evaluator" "GateEvaluatorMixed" }}
 	{{- end }}
 }
 

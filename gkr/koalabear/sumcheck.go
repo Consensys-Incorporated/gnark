@@ -143,7 +143,7 @@ func (e *zeroCheckLazyClaims) verifyFinalEval(r []extensions.E6, purportedValue 
 		for _, wI := range group.Wires {
 			wire := e.resources.circuit[wI]
 
-			evaluator := evaluator.NewGateBlockEvaluatorMixed(wire.Gate.Evaluate, 1)
+			evaluator := evaluator.NewGateEvaluatorMixed(wire.Gate.Evaluate, 1)
 			for i := range gateInputEvals[levelWireI] {
 				evaluator.PushInput(gateInputEvals[levelWireI][i : i+1])
 			}
@@ -177,16 +177,16 @@ type zeroCheckClaims struct {
 // of each wire of the level, and an iterator over each unique input and over each wire's eq table,
 // which hold the values at the current point. A state is reused across rounds.
 type blockState struct {
-	evaluators []evaluator.GateBlockEvaluatorMixed // per wire
-	inputIts   []fwdDiffIteratorLinearE6           // per unique input
-	eqIts      []fwdDiffIteratorLinearE6           // per wire, none at a single-source level
+	evaluators []evaluator.GateEvaluatorMixed // per wire
+	inputIts   []fwdDiffIteratorLinearE6      // per unique input
+	eqIts      []fwdDiffIteratorLinearE6      // per wire, none at a single-source level
 }
 
 // newBlockState returns a state for blocks of roundPolynomialExt of at most blockSize instances of the
 // level's gates, with nbEqs eq iterators.
 func (c *zeroCheckBase) newBlockState(nbEqs, blockSize int) *blockState {
 	s := &blockState{
-		evaluators: make([]evaluator.GateBlockEvaluatorMixed, len(c.gates)),
+		evaluators: make([]evaluator.GateEvaluatorMixed, len(c.gates)),
 		inputIts:   make([]fwdDiffIteratorLinearE6, len(c.input)),
 		eqIts:      make([]fwdDiffIteratorLinearE6, nbEqs),
 	}
@@ -194,7 +194,7 @@ func (c *zeroCheckBase) newBlockState(nbEqs, blockSize int) *blockState {
 		s.inputIts[k] = newFwdDiffIteratorLinearE6(make([]extensions.E6, blockSize), make([]extensions.E6, blockSize))
 	}
 	for w, gate := range c.gates {
-		s.evaluators[w] = evaluator.NewGateBlockEvaluatorMixed(gate, blockSize)
+		s.evaluators[w] = evaluator.NewGateEvaluatorMixed(gate, blockSize)
 	}
 	for w := range s.eqIts {
 		s.eqIts[w] = newFwdDiffIteratorLinearE6(make([]extensions.E6, blockSize), make([]extensions.E6, blockSize))
@@ -258,16 +258,16 @@ func (c *zeroCheckClaims) roundPolynomialExt() polynomial.PolynomialE6 {
 // of each wire of the level, and an iterator over each unique input and over each wire's eq table,
 // which hold the values at the current point.
 type blockStateBaseInputs struct {
-	evaluators []evaluator.GateBlockEvaluator // per wire
-	inputIts   []fwdDiffIteratorLinear        // per unique input
-	eqIts      []fwdDiffIteratorLinearE6      // per wire, none at a single-source level
+	evaluators []evaluator.GateEvaluator // per wire
+	inputIts   []fwdDiffIteratorLinear   // per unique input
+	eqIts      []fwdDiffIteratorLinearE6 // per wire, none at a single-source level
 }
 
 // newBlockStateBaseInputs returns a state for blocks of roundPolynomialBaseInputs of at most blockSize instances of the
 // level's gates, with nbEqs eq iterators.
 func (c *zeroCheckBase) newBlockStateBaseInputs(nbEqs, blockSize int) *blockStateBaseInputs {
 	s := &blockStateBaseInputs{
-		evaluators: make([]evaluator.GateBlockEvaluator, len(c.gates)),
+		evaluators: make([]evaluator.GateEvaluator, len(c.gates)),
 		inputIts:   make([]fwdDiffIteratorLinear, len(c.baseInput)),
 		eqIts:      make([]fwdDiffIteratorLinearE6, nbEqs),
 	}
@@ -275,7 +275,7 @@ func (c *zeroCheckBase) newBlockStateBaseInputs(nbEqs, blockSize int) *blockStat
 		s.inputIts[k] = newFwdDiffIteratorLinear(make([]koalabear.Element, blockSize), make([]koalabear.Element, blockSize))
 	}
 	for w, gate := range c.gates {
-		s.evaluators[w] = evaluator.NewGateBlockEvaluator(gate, blockSize)
+		s.evaluators[w] = evaluator.NewGateEvaluator(gate, blockSize)
 	}
 	for w := range s.eqIts {
 		s.eqIts[w] = newFwdDiffIteratorLinearE6(make([]extensions.E6, blockSize), make([]extensions.E6, blockSize))

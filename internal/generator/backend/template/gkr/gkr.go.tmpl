@@ -1,4 +1,4 @@
-{{ $gateEvaluator := "GateBlockEvaluator" }}{{ if .Mixed }}{{ $gateEvaluator = "GateBlockEvaluatorMixed" }}{{ end }}
+{{ $gateEvaluator := "GateEvaluator" }}{{ if .Mixed }}{{ $gateEvaluator = "GateEvaluatorMixed" }}{{ end }}
 {{ $digest := .ElementType }}{{ $typeParams := "" }}{{ if .Mixed }}{{ $digest = "D" }}{{ $typeParams = printf "[D hash.ArrayBlock[%s]]" .BaseElementType }}{{ end }}
 import (
 	"errors"
@@ -388,11 +388,11 @@ func (a WireAssignment) Complete(circuit Circuit) WireAssignment {
 		}
 		a[wI] = make([]{{ .BaseElementType }}, nbInstances)
 		evaluators := sync.Pool{New: func() any {
-			e := {{ .EvaluatorQualifier }}NewGateBlockEvaluator(circuit[wI].Gate.Evaluate, blockSize)
+			e := {{ .EvaluatorQualifier }}NewGateEvaluator(circuit[wI].Gate.Evaluate, blockSize)
 			return &e
 		}}
 		workers.Submit(nbInstances, func(start, end int) {
-			e := evaluators.Get().(*{{ .EvaluatorQualifier }}GateBlockEvaluator)
+			e := evaluators.Get().(*{{ .EvaluatorQualifier }}GateEvaluator)
 			defer evaluators.Put(e)
 			for _, in := range circuit[wI].Inputs {
 				e.PushInput({{ .BaseFieldPackageName }}.Vector(a[in][start:end]))

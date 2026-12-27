@@ -140,7 +140,7 @@ func (e *zeroCheckLazyClaims) verifyFinalEval(r []rational.Element, purportedVal
 		for _, wI := range group.Wires {
 			wire := e.resources.circuit[wI]
 
-			evaluator := NewGateBlockEvaluator(wire.Gate.Evaluate, 1)
+			evaluator := NewGateEvaluator(wire.Gate.Evaluate, 1)
 			for i := range gateInputEvals[levelWireI] {
 				evaluator.PushInput(gateInputEvals[levelWireI][i : i+1])
 			}
@@ -174,7 +174,7 @@ type zeroCheckClaims struct {
 // of each wire of the level, and an iterator over each unique input and over each wire's eq table,
 // which hold the values at the current point. A state is reused across rounds.
 type blockState struct {
-	evaluators []GateBlockEvaluator    // per wire
+	evaluators []GateEvaluator         // per wire
 	inputIts   []fwdDiffIteratorLinear // per unique input
 	eqIts      []fwdDiffIteratorLinear // per wire, none at a single-source level
 }
@@ -183,7 +183,7 @@ type blockState struct {
 // level's gates, with nbEqs eq iterators.
 func (c *zeroCheckBase) newBlockState(nbEqs, blockSize int) *blockState {
 	s := &blockState{
-		evaluators: make([]GateBlockEvaluator, len(c.gates)),
+		evaluators: make([]GateEvaluator, len(c.gates)),
 		inputIts:   make([]fwdDiffIteratorLinear, len(c.input)),
 		eqIts:      make([]fwdDiffIteratorLinear, nbEqs),
 	}
@@ -191,7 +191,7 @@ func (c *zeroCheckBase) newBlockState(nbEqs, blockSize int) *blockState {
 		s.inputIts[k] = newFwdDiffIteratorLinear(make([]rational.Element, blockSize), make([]rational.Element, blockSize))
 	}
 	for w, gate := range c.gates {
-		s.evaluators[w] = NewGateBlockEvaluator(gate, blockSize)
+		s.evaluators[w] = NewGateEvaluator(gate, blockSize)
 	}
 	for w := range s.eqIts {
 		s.eqIts[w] = newFwdDiffIteratorLinear(make([]rational.Element, blockSize), make([]rational.Element, blockSize))
