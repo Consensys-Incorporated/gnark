@@ -30,7 +30,7 @@ High-performance zk-SNARKs in Go.
 
 ### Requirements
 
-- Go `1.27.4+` (module target: `go 1.27.4`)
+- Go `1.27.5+` (module target: `go 1.27.5`)
 
 ### Install
 
