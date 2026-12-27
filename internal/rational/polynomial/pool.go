@@ -11,7 +11,7 @@ import (
 type Pool struct {
 }
 
-func NewPool(...int) (pool Pool) {
+func NewPool() (pool Pool) {
 	return Pool{}
 }
 

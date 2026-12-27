@@ -88,6 +88,10 @@ type resources struct {
 	proof              Proof  // the proof being built by Prove or checked by Verify
 }
 
+// cacheBudget is the number of bytes that the working set of a block of instances should fit in, in
+// the round kernels of the sumcheck levels.
+const cacheBudget = 256 << 10
+
 // evaluateBase returns the evaluation of the multilinear extension of the base field column col at
 // point.
 func (r *resources) evaluateBase(col basePolynomial.MultiLin, point []extensions.E6) extensions.E6 {

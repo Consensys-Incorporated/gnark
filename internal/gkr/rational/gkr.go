@@ -84,6 +84,10 @@ type resources struct {
 	proof              Proof  // the proof being built by Prove or checked by Verify
 }
 
+// cacheBudget is the number of bytes that the working set of a block of instances should fit in, in
+// the round kernels of the sumcheck levels.
+const cacheBudget = 256 << 10
+
 // identityGate is the identity gate LevelCircuit and consolidationView use to build level 0's
 // view of the circuit.
 func identityGate() gkr.SerializableGate {
