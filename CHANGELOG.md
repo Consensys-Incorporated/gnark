@@ -1,4 +1,48 @@
 
+<a name="v0.17.0"></a>
+## [v0.17.0] - 2026-12-27
+### Chore
+- don't drop commits from the generated changelog ([#1992](https://github.com/Consensys/gnark/issues/1992))
+- regenerate tinyvector ([#1945](https://github.com/Consensys/gnark/issues/1945))
+- **build:** bump gnark-crypto to v0.23.0 and require Go 1.27.5
+- **build:** require Go 1.27.4 and bump gnark-crypto ([#1944](https://github.com/Consensys/gnark/issues/1944))
+- **deps-dev:** bump cross-spawn from 7.0.6 to 7.1.2 in /backend/accelerated/webgpu/web in the npm_and_yarn group across 1 directory ([#1963](https://github.com/Consensys/gnark/issues/1963))
+- **deps:** bump actions/setup-node from 7.1.0 to 7.2.0 in the core-actions-minor-patch group ([#1969](https://github.com/Consensys/gnark/issues/1969))
+- **deps:** bump actions/setup-go from 7.0.0 to 7.1.0 in the core-actions-minor-patch group ([#1955](https://github.com/Consensys/gnark/issues/1955))
+### Docs
+- **security:** add threat model, guidelines, and scanner Dockerfile ([#1964](https://github.com/Consensys/gnark/issues/1964))
+### Feat
+- **GKR:** Registers ([#1921](https://github.com/Consensys/gnark/issues/1921))
+- **backend:** expose verifying key hashes in Go and Solidity ([#1972](https://github.com/Consensys/gnark/issues/1972))
+### Fix
+- use complete addition in KZG folding and recursive PLONK foldedH ([#1959](https://github.com/Consensys/gnark/issues/1959))
+- guard incomplete G2 MSM aggregation, fake-GLV chords and zero scalars ([#1925](https://github.com/Consensys/gnark/issues/1925))
+- **algebra:** document one-sided pairing bit and add sound two-sided variants ([#1933](https://github.com/Consensys/gnark/issues/1933))
+- **algebra:** reject non-constant precomputed G2 lines in PairingCheck and MillerLoop ([#1930](https://github.com/Consensys/gnark/issues/1930))
+- **algebra:** handle infinity and off-curve inputs in IsOnG1/IsOnG2 ([#1961](https://github.com/Consensys/gnark/issues/1961))
+- **backend:** keep verifier inputs read-only during verify and export ([#1971](https://github.com/Consensys/gnark/issues/1971))
+- **emulated:** return 1 for x^0 in the constant-zero-base ModExp fast path ([#1939](https://github.com/Consensys/gnark/issues/1939))
+- **emulated:** enforce the overflow bound in Field.Sum ([#1957](https://github.com/Consensys/gnark/issues/1957))
+- **emulated:** enforce limb widths in ModAssertIsEqual/ModAdd and reject a zero modulus ([#1936](https://github.com/Consensys/gnark/issues/1936))
+- **evmprecompiles:** enforce 1 <= r,s < n and pin both coordinates on failure in ECRecover ([#1929](https://github.com/Consensys/gnark/issues/1929))
+- **evmprecompiles:** treat 2^N-1 modulus and exponent as integers ([#1960](https://github.com/Consensys/gnark/issues/1960))
+- **fields_bls12377:** fail closed when an SZ check is added after the challenge is fixed ([#1932](https://github.com/Consensys/gnark/issues/1932))
+- **groth16:** return an error when exporting a Solidity verifier with several commitments ([#1934](https://github.com/Consensys/gnark/issues/1934))
+- **logderivarg:** derive small-field row coefficients via Poseidon2 ([#1958](https://github.com/Consensys/gnark/issues/1958))
+- **math/bits:** bound ToTernary to the canonical representation at full width ([#1935](https://github.com/Consensys/gnark/issues/1935))
+- **recursion:** validate prover-supplied proof points by default ([#1931](https://github.com/Consensys/gnark/issues/1931))
+- **signature/bls:** reject an identity message point in VerifyG2 ([#1938](https://github.com/Consensys/gnark/issues/1938))
+- **solidity:** canonical BLS12-381 infinity decoding and transcript ([#1976](https://github.com/Consensys/gnark/issues/1976))
+- **solidity:** support Groth16 verifiers with zero public inputs ([#1975](https://github.com/Consensys/gnark/issues/1975))
+- **solidity:** harden PLONK export, pragma target, and commitment omega ([#1977](https://github.com/Consensys/gnark/issues/1977))
+- **solver:** silence idempotent hint re-registration log ([#1979](https://github.com/Consensys/gnark/issues/1979))
+- **sw_bls12377:** accept the point at infinity in AssertIsOnG1 ([#1919](https://github.com/Consensys/gnark/issues/1919))
+- **sw_emulated:** marshal canonically and stop overwriting a bit of X with the infinity flag ([#1937](https://github.com/Consensys/gnark/issues/1937))
+### Perf
+- reduce BLS12-381 Solidity verification gas for PLONK and Groth16 ([#1966](https://github.com/Consensys/gnark/issues/1966))
+- **GKR:** Sumcheck Polynomials in Coefficient Form ([#1913](https://github.com/Consensys/gnark/issues/1913))
+### Refactor
+- **GKR:** Use simplified pools ([#1943](https://github.com/Consensys/gnark/issues/1943))
 <a name="v0.16.5"></a>
 ## [v0.16.5] - 2026-11-09
 ### Chore
@@ -4459,6 +4503,7 @@
 - Merge pull request [#8](https://github.com/Consensys/gnark/issues/8) from ConsenSys/internal-curve-tests
 - Merge pull request [#7](https://github.com/Consensys/gnark/issues/7) from ConsenSys/develop Fixed [#6](https://github.com/Consensys/gnark/issues/6)
 - Merge pull request [#5](https://github.com/Consensys/gnark/issues/5) from ConsenSys/go1.14_deps
+[v0.17.0]: https://github.com/Consensys/gnark/compare/v0.16.5...v0.17.0
 [v0.16.5]: https://github.com/Consensys/gnark/compare/v0.16.4...v0.16.5
 [v0.16.4]: https://github.com/Consensys/gnark/compare/v0.16.3...v0.16.4
 [v0.16.3]: https://github.com/Consensys/gnark/compare/v0.16.2...v0.16.3
