@@ -1,7 +1,6 @@
 import (
 	"github.com/consensys/gnark/gkr"
 	"fmt"
-	"sync"
 
 	"{{ .BaseFieldPackagePath }}"
 	{{- if .Mixed }}
@@ -207,53 +206,6 @@ func (e *{{ $ge }}) Evaluate(top ...{{ $elem }}) *{{ $elem }} {
 	e.nbPushed = 0
 
 	return res
-}
-
-// {{ $ge }}Pool manages a pool of gate evaluators for a specific gate type.
-// The evaluators allocate their element slices from the polynomial.Pool the pool was given, if any.
-type {{ $ge }}Pool struct {
-	gate        gkr.GateBytecode
-	lock        sync.Mutex
-	available   []*{{ $ge }}
-	elementPool []*{{ $poly }}.Pool{{ $suffix }}
-}
-
-func New{{ $ge }}Pool(gate gkr.GateBytecode, elementPool ...*{{ $poly }}.Pool{{ $suffix }}) *{{ $ge }}Pool {
-	return &{{ $ge }}Pool{
-		gate:        gate,
-		elementPool: elementPool,
-	}
-}
-
-func (gep *{{ $ge }}Pool) Get() *{{ $ge }} {
-	gep.lock.Lock()
-	if n := len(gep.available); n > 0 {
-		e := gep.available[n-1]
-		gep.available = gep.available[:n-1]
-		gep.lock.Unlock()
-		return e
-	}
-	gep.lock.Unlock()
-
-	e := New{{ $ge }}(gep.gate, gep.elementPool...)
-	return &e
-}
-
-func (gep *{{ $ge }}Pool) Put(e *{{ $ge }}) {
-	gep.lock.Lock()
-	gep.available = append(gep.available, e)
-	gep.lock.Unlock()
-}
-
-// DumpAll dumps all available evaluators' memory back to the pool. It is not to be used after that.
-// NB! User must ensure all evaluators have been put back in the pool to prevent memory leaks.
-func (gep *{{ $ge }}Pool) DumpAll() {
-	gep.lock.Lock()
-	defer gep.lock.Unlock()
-	for _, e := range gep.available {
-		e.Dump()
-	}
-	gep.available = nil
 }
 {{ end }}
 
