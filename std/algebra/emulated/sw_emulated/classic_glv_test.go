@@ -324,6 +324,9 @@ func (c *classicGLVFoldOffSubgroupCircuit[T, S]) Define(api frontend.API) error 
 		cr.AssertIsOnCurve(&c.P[i])
 		ps[i] = &c.P[i]
 	}
+	// folding a single point does not read gamma; range check it so that the
+	// circuit has no unconstrained wire
+	cr.scalarApi.AssertIsInRange(&c.Gamma)
 	res, err := cr.MultiScalarMul(ps, []*emulated.Element[S]{&c.Gamma}, algopts.WithFoldingScalarMul())
 	if err != nil {
 		return err

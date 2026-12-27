@@ -32,6 +32,9 @@ import (
 
 // Proof is a typed Groth16 proof of SNARK. Use [ValueOfProof] to initialize the
 // witness from the native proof.
+//
+// When the inner circuit has no commitment, CommitmentPok is the point (0,0),
+// as in the native proof, and the verifier asserts it.
 type Proof[G1El algebra.G1ElementT, G2El algebra.G2ElementT] struct {
 	Ar, Krs       G1El
 	Bs            G2El
@@ -133,6 +136,25 @@ func PlaceholderProof[G1El algebra.G1ElementT, G2El algebra.G2ElementT](ccs cons
 	return Proof[G1El, G2El]{
 		Commitments: make([]pedersen.Commitment[G1El], len(ccs.GetCommitments().(constraint.Groth16Commitments))),
 	}
+}
+
+// emptyKnowledgeProof returns, as a constant, the knowledge proof of a proof
+// without a commitment: the native backends leave it at the point (0,0).
+func emptyKnowledgeProof[G1El algebra.G1ElementT]() (pedersen.KnowledgeProof[G1El], error) {
+	var ret pedersen.KnowledgeProof[G1El]
+	switch s := any(&ret.G1El).(type) {
+	case *sw_bn254.G1Affine:
+		*s = sw_bn254.NewG1Affine(bn254.G1Affine{})
+	case *sw_bls12377.G1Affine:
+		*s = sw_bls12377.NewG1Affine(bls12377.G1Affine{})
+	case *sw_bls12381.G1Affine:
+		*s = sw_bls12381.NewG1Affine(bls12381.G1Affine{})
+	case *sw_bw6761.G1Affine:
+		*s = sw_bw6761.NewG1Affine(bw6761.G1Affine{})
+	default:
+		return ret, fmt.Errorf("unknown parametric type combination")
+	}
+	return ret, nil
 }
 
 // VerifyingKey is a typed Groth16 verifying key for checking SNARK proofs. For
@@ -603,7 +625,15 @@ func (v *Verifier[FR, G1El, G2El, GtEl]) IsValidProof(vk VerifyingKey[G1El, G2El
 
 	switch len(vk.CommitmentKeys) {
 	case 0:
-		// explicitly do not verify the commitment as there is nothing
+		// there is no commitment to verify, so nothing reads the knowledge
+		// proof. It is an input of the circuit nonetheless: assert that it is
+		// the point the native proof carries, so that it is not left
+		// unconstrained.
+		var pok pedersen.KnowledgeProof[G1El]
+		if pok, err = emptyKnowledgeProof[G1El](); err != nil {
+			return 0, fmt.Errorf("empty knowledge proof: %w", err)
+		}
+		v.curve.AssertIsEqual(&proof.CommitmentPok.G1El, &pok.G1El)
 	case 1:
 		if err = v.commitment.AssertCommitment(proof.Commitments[0], proof.CommitmentPok, vk.CommitmentKeys[0], opt.pedopt...); err != nil {
 			return 0, fmt.Errorf("assert commitment: %w", err)
