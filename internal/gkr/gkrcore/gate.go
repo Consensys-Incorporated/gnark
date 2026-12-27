@@ -602,6 +602,16 @@ func (t *gateTester) evaluate(inputs ...[]*big.Int) []*big.Int {
 	return t.element(t.f(&t.FieldAPI, vars...))
 }
 
+// sameGateFunction returns whether f and g agree on nbIn random inputs. Distinct gates of degree at
+// most d agree there with probability at most d/|F|.
+func areEqual(f, g gkr.GateFunction, nbIn int, field Field) bool {
+	tester := gateTester{FieldAPI: FieldAPI{Field: field}, f: f, nbIn: nbIn}
+	in := tester.randomElements(nbIn)
+	y := tester.evaluate(in...)
+	tester.f = g
+	return tester.equal(y, tester.evaluate(in...))
+}
+
 // isAdditive returns whether xᵢ occurs only in a monomial of total degree 1
 func (t *gateTester) isAdditive(i int) bool {
 	in := t.randomElements(t.nbIn)

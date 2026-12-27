@@ -2,6 +2,7 @@ package gkrcore
 
 import (
 	"errors"
+	"reflect"
 
 	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
@@ -74,6 +75,7 @@ type Blueprints struct {
 func (c RawCircuit) Compile(field Field) (gkr.GadgetCircuit, gkr.SerializableCircuit, error) {
 	gadget := make(gkr.GadgetCircuit, len(c))
 	serializable := make(gkr.SerializableCircuit, len(c))
+	gates := make(gateCache)
 
 	for i := range c {
 		gadget[i].Inputs = c[i].Inputs
@@ -90,7 +92,7 @@ func (c RawCircuit) Compile(field Field) (gkr.GadgetCircuit, gkr.SerializableCir
 		}
 
 		nbIn := len(c[i].Inputs)
-		compiledGate, err := CompileGateFunction(c[i].Gate, nbIn, field)
+		compiledGate, err := gates.compile(c[i].Gate, nbIn, field)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -104,6 +106,37 @@ func (c RawCircuit) Compile(field Field) (gkr.GadgetCircuit, gkr.SerializableCir
 	}
 
 	return gadget, serializable, nil
+}
+
+// gateCache holds the gates compiled so far, by function pointer and number of inputs. Closures of
+// one function literal share a pointer, so a key holds a list.
+type gateCache map[gateCacheKey][]cachedGate
+
+type gateCacheKey struct {
+	f    uintptr
+	nbIn int
+}
+
+type cachedGate struct {
+	f    gkr.GateFunction
+	gate gkr.SerializableGate
+}
+
+// compile returns the compiled gate of f on nbIn inputs: that of a cached function with the same
+// pointer that agrees with f at a random point, or else a newly compiled one.
+func (c gateCache) compile(f gkr.GateFunction, nbIn int, field Field) (gkr.SerializableGate, error) {
+	key := gateCacheKey{reflect.ValueOf(f).Pointer(), nbIn}
+	for _, g := range c[key] {
+		if areEqual(f, g.f, nbIn, field) {
+			return g.gate, nil
+		}
+	}
+	gate, err := CompileGateFunction(f, nbIn, field)
+	if err != nil {
+		return gkr.SerializableGate{}, err
+	}
+	c[key] = append(c[key], cachedGate{f, gate})
+	return gate, nil
 }
 
 func varToInt(a gkr.Variable) int {
