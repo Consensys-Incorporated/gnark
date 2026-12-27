@@ -162,18 +162,18 @@ See [CHANGELOG.md](CHANGELOG.md).
 If you use `gnark` in research, please cite the latest release:
 
 ```bib
-@software{gnark-v0.16.5,
+@software{gnark-v0.17.0,
   author       = {Gautam Botrel and
                   Thomas Piellard and
                   Youssef El Housni and
                   Ivo Kubjas and
                   Arya Tabaie and
                   Yao J. Galteland},
-  title        = {Consensys/gnark: v0.16.5},
-  month        = nov,
+  title        = {Consensys/gnark: v0.17.0},
+  month        = dec,
   year         = 2026,
   publisher    = {Zenodo},
-  version      = {v0.16.5},
+  version      = {v0.17.0},
   doi          = {10.5281/zenodo.5819104},
   url          = {https://doi.org/10.5281/zenodo.5819104}
 }
