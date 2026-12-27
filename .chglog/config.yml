@@ -4,6 +4,7 @@ info:
   title: CHANGELOG
   repository_url: https://github.com/Consensys/gnark
 options:
+  sort: semver
   commits:
     # filters:
     #   Type:
