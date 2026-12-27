@@ -27,6 +27,26 @@ var (
 	errCorrectSubgroupCheckFailed = errors.New("points in the proof are not in the correct subgroup")
 )
 
+// checkCommittedIndexes returns an error if a commitment refers to a value that
+// is not known when [Verify] hashes it. Wire 0 is the constant wire and is never
+// committed to. Commitment i can use the public inputs, with indexes in
+// [1, nbPublicVars), and the previous commitments, whose indexes follow.
+func (vk *VerifyingKey) checkCommittedIndexes() error {
+	nbCommitments := len(vk.PublicAndCommitmentCommitted)
+	nbPublicVars := len(vk.G1.K) - nbCommitments
+	if nbCommitments > 0 && nbPublicVars < 1 {
+		return fmt.Errorf("invalid verifying key: got %d K points for %d commitments", len(vk.G1.K), nbCommitments)
+	}
+	for i, committed := range vk.PublicAndCommitmentCommitted {
+		for _, idx := range committed {
+			if idx < 1 || idx >= nbPublicVars+i {
+				return fmt.Errorf("invalid verifying key: commitment %d has committed index %d, expected it in [1, %d)", i, idx, nbPublicVars+i)
+			}
+		}
+	}
+	return nil
+}
+
 // Verify verifies a proof with given VerifyingKey and publicWitness
 func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...backend.VerifierOption) error {
 	opt, err := backend.NewVerifierConfig(opts...)
@@ -49,6 +69,9 @@ func Verify(proof *Proof, vk *VerifyingKey, publicWitness fr.Vector, opts ...bac
 
 	if len(publicWitness) != nbPublicVars-1 {
 		return fmt.Errorf("invalid witness size, got %d, expected %d (public - ONE_WIRE)", len(publicWitness), len(vk.G1.K)-1)
+	}
+	if err := vk.checkCommittedIndexes(); err != nil {
+		return err
 	}
 	log := logger.Logger().With().Str("curve", vk.CurveID().String()).Str("backend", "groth16").Logger()
 	start := time.Now()

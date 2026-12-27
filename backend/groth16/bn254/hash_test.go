@@ -20,7 +20,7 @@ func TestVerifyingKeyHash(t *testing.T) {
 	newKey := func() *VerifyingKey {
 		var vk VerifyingKey
 		vk.G1.Alpha, vk.G1.Beta, vk.G1.Delta = p, p, p
-		vk.G1.K = []curve.G1Affine{p, p}
+		vk.G1.K = []curve.G1Affine{p, p, p, p, p}
 		vk.G2.Beta, vk.G2.Delta, vk.G2.Gamma = q, q, q
 		vk.CommitmentKeys = []pedersen.VerifyingKey{
 			{G: q, GSigmaNeg: q}, {G: q, GSigmaNeg: q},
