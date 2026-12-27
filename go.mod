@@ -3,12 +3,12 @@ module github.com/consensys/gnark
 go 1.27.5
 
 require (
-	github.com/bits-and-blooms/bitset v1.25.0
+	github.com/bits-and-blooms/bitset v1.30.0
 	github.com/blang/semver/v4 v4.0.0
 	github.com/consensys/bavard v0.3.0
 	github.com/consensys/compress v0.3.0
 	github.com/consensys/gnark-crypto v0.23.0
-	github.com/fxamacker/cbor/v2 v2.9.2
+	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/google/go-cmp v0.7.0
 	github.com/google/pprof v0.0.0-20260802141513-ef3492d7dac3
 	github.com/icza/bitio v1.1.0
@@ -23,7 +23,7 @@ require (
 
 require (
 	github.com/klauspost/asmfmt v1.3.2 // indirect
-	github.com/mattn/go-colorable v0.1.15 // indirect
+	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mmcloughlin/addchain v0.4.0 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
