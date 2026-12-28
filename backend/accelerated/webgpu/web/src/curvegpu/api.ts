@@ -562,7 +562,7 @@ export interface ProofModule<F extends string> {
 }
 
 export type Groth16ProvingKeyFormat = "serialized" | "dump";
-export type PlonkProvingKeyFormat = "serialized" | "unsafe";
+export type PlonkProvingKeyFormat = "serialized" | "unsafe" | "dump";
 
 /** Groth16 proof helpers plus the quotient primitives the prover uses. */
 export type Groth16Module = ProofModule<Groth16ProvingKeyFormat> & Groth16QuotientModule;

@@ -36,6 +36,13 @@ func TestProvingKeySerialization(t *testing.T) {
 	assert.NoError(t, io.RoundTripCheck(&pk, func() interface{} { return new(ProvingKey) }))
 }
 
+func TestProvingKeyDump(t *testing.T) {
+	var pk ProvingKey
+	pk.randomize()
+
+	assert.NoError(t, io.DumpRoundTripCheck(&pk, func() interface{} { return new(ProvingKey) }))
+}
+
 func TestVerifyingKeySerialization(t *testing.T) {
 	// create a random vk
 	var vk VerifyingKey
@@ -93,6 +100,8 @@ func (vk *VerifyingKey) randomize() {
 	vk.Kzg.G1 = randomG1Point()
 	vk.Kzg.G2[0] = randomG2Point()
 	vk.Kzg.G2[1] = randomG2Point()
+	vk.Kzg.Lines[0] = curve.PrecomputeLines(vk.Kzg.G2[0])
+	vk.Kzg.Lines[1] = curve.PrecomputeLines(vk.Kzg.G2[1])
 
 	vk.Ql = randomG1Point()
 	vk.Qr = randomG1Point()

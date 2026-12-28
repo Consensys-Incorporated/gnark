@@ -65,6 +65,11 @@ type ProvingKey interface {
 	gnarkio.WriterRawTo
 	gnarkio.UnsafeReaderFrom
 
+	// BinaryDumper is the interface that wraps the WriteDump and ReadDump
+	// methods. It performs a very fast and very unsafe memory dump writing and
+	// reading.
+	gnarkio.BinaryDumper
+
 	// VerifyingKey returns the corresponding VerifyingKey.
 	VerifyingKey() interface{}
 }
