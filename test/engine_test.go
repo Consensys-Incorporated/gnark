@@ -239,3 +239,37 @@ func TestMustBeLessOrEqCstToBinaryBits(t *testing.T) {
 		WithInvalidAssignment(&lessOrEqCstCircuit{X: 6}),
 	)
 }
+
+type batchInvertCircuit struct {
+	X        [3]frontend.Variable
+	Expected [3]frontend.Variable
+}
+
+func (c *batchInvertCircuit) Define(api frontend.API) error {
+	bapi, ok := api.(frontend.BatchInverter)
+	if !ok {
+		return fmt.Errorf("api does not implement BatchInverter")
+	}
+	res := bapi.BatchInvert(c.X[:])
+	for i := range res {
+		api.AssertIsEqual(res[i], c.Expected[i])
+	}
+	return nil
+}
+
+func TestBatchInvertZeroInEngine(t *testing.T) {
+	assert := NewAssert(t)
+	assert.CheckCircuit(&batchInvertCircuit{},
+		WithValidAssignment(&batchInvertCircuit{
+			X:        [3]frontend.Variable{1, 2, -1},
+			Expected: [3]frontend.Variable{1, new(big.Int).ModInverse(big.NewInt(2), ecc.BN254.ScalarField()), -1},
+		}),
+		// the builders constrain out*in == 1, which cannot hold for in == 0,
+		// so the test engine must reject a zero input instead of returning 0.
+		WithInvalidAssignment(&batchInvertCircuit{
+			X:        [3]frontend.Variable{1, 0, -1},
+			Expected: [3]frontend.Variable{1, 0, -1},
+		}),
+		WithCurves(ecc.BN254),
+	)
+}

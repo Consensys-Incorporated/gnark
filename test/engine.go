@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/bits-and-blooms/bitset"
 	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/debug"
@@ -295,13 +294,14 @@ func (e *engine) batchInvert(a []*big.Int) []*big.Int {
 		return res
 	}
 
-	zeroes := bitset.New(uint(len(a)))
 	accumulator := new(big.Int).SetUint64(1)
 
 	for i := 0; i < len(a); i++ {
+		// the circuit builders constrain every output with out * in == 1,
+		// which cannot be satisfied when in == 0. Fail like [engine.Inverse]
+		// instead of silently returning 0.
 		if a[i].Sign() == 0 {
-			zeroes.Set(uint(i))
-			continue
+			panic("no inverse")
 		}
 		res[i].Set(accumulator)
 
@@ -312,9 +312,6 @@ func (e *engine) batchInvert(a []*big.Int) []*big.Int {
 	accumulator.ModInverse(accumulator, e.modulus())
 
 	for i := len(a) - 1; i >= 0; i-- {
-		if zeroes.Test(uint(i)) {
-			continue
-		}
 		res[i].Mul(res[i], accumulator)
 		res[i].Mod(res[i], e.modulus())
 		accumulator.Mul(accumulator, a[i])
