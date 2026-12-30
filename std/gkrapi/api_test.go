@@ -15,11 +15,13 @@ import (
 	frbw6761 "github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 	gcHash "github.com/consensys/gnark-crypto/hash"
 	"github.com/consensys/gnark/backend/groth16"
+	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
 	"github.com/consensys/gnark/frontend/cs/scs"
 	"github.com/consensys/gnark/gkr"
 	stdHash "github.com/consensys/gnark/std/hash"
+	"github.com/consensys/gnark/std/multicommit"
 	"github.com/consensys/gnark/test"
 	"github.com/stretchr/testify/require"
 )
@@ -869,4 +871,87 @@ func TestPoseidon2Gadget(t *testing.T) {
 		hashName: "-1",
 	}
 	assert.CheckCircuit(circuit, test.WithValidAssignment(assignment), test.WithCurves(ecc.BN254))
+}
+
+// lateInstanceCircuit computes squares, adding the last instance from a deferred function or
+// a commitment callback which runs after [Circuit.finalize].
+type lateInstanceCircuit struct {
+	X    []frontend.Variable
+	late string // "", "defer" or "commitment"
+}
+
+func (c *lateInstanceCircuit) Define(api frontend.API) error {
+	gkrApi, err := New(api)
+	if err != nil {
+		return err
+	}
+	x := gkrApi.NewInput()
+	z := gkrApi.Mul(x, x)
+
+	gkrCircuit, err := gkrApi.Compile(gcHash.FieldHasherMiMC)
+	if err != nil {
+		return err
+	}
+
+	addInstance := func(api frontend.API, v frontend.Variable) error {
+		out, err := gkrCircuit.AddInstance(map[gkr.Variable]frontend.Variable{x: v})
+		if err != nil {
+			return err
+		}
+		api.AssertIsEqual(out[z], api.Mul(v, v))
+		return nil
+	}
+
+	last := len(c.X) - 1
+	for _, v := range c.X[:last] {
+		if err = addInstance(api, v); err != nil {
+			return err
+		}
+	}
+
+	switch c.late {
+	case "defer":
+		api.Compiler().Defer(func(api frontend.API) error {
+			return addInstance(api, c.X[last])
+		})
+	case "commitment":
+		multicommit.WithCommitment(api, func(api frontend.API, _ frontend.Variable) error {
+			return addInstance(api, c.X[last])
+		}, c.X[last])
+	default:
+		return addInstance(api, c.X[last])
+	}
+	return nil
+}
+
+func TestAddInstanceAfterFinalize(t *testing.T) {
+	builders := map[string]frontend.NewBuilder{
+		"r1cs": r1cs.NewBuilder[constraint.U64],
+		"scs":  scs.NewBuilder[constraint.U64],
+	}
+	field := ecc.BN254.ScalarField()
+
+	for builderName, builder := range builders {
+		for nbEarlier := range 2 {
+			for _, late := range []string{"", "defer", "commitment"} {
+				t.Run(fmt.Sprintf("%s/earlier=%d/late=%s", builderName, nbEarlier, late), func(t *testing.T) {
+					ccs, err := frontend.Compile(field, builder, &lateInstanceCircuit{
+						X:    make([]frontend.Variable, nbEarlier+1),
+						late: late,
+					})
+					if late != "" {
+						require.ErrorContains(t, err, "instance added after the GKR circuit was finalized")
+						return
+					}
+					require.NoError(t, err)
+
+					assignment := lateInstanceCircuit{X: []frontend.Variable{3, 4}[:nbEarlier+1]}
+					witness, err := frontend.NewWitness(&assignment, field)
+					require.NoError(t, err)
+					_, err = ccs.Solve(witness)
+					require.NoError(t, err)
+				})
+			}
+		}
+	}
 }
