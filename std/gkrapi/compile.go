@@ -45,6 +45,7 @@ type Circuit struct {
 	// Metadata
 	hashName    string
 	nbInstances int
+	finalized   bool // set when finalize runs; instances added later would not be verified
 }
 
 // New creates a new GKR API
@@ -72,6 +73,8 @@ func WithInitialChallenge(getInitialChallenge InitialChallengeGetter) CompileOpt
 // Compile finalizes the GKR circuit.
 // From this point on, the circuit cannot be modified,
 // but instances can be added to it.
+// All instances must be added before the deferred verification runs, i.e. not from a function
+// deferred after this call, or from a [multicommit.WithCommitment] callback that runs after it.
 func (api *API) Compile(fiatshamirHashName string, options ...CompileOption) (*Circuit, error) {
 	// Dispatch to a curve-specific factory
 	compiler := api.parentApi.Compiler()
@@ -146,7 +149,12 @@ func (api *API) Compile(fiatshamirHashName string, options ...CompileOption) (*C
 }
 
 // AddInstance adds a new instance to the GKR circuit, returning the values of output variables for the instance.
+// It returns an error if the circuit has already been finalized, see [API.Compile].
 func (c *Circuit) AddInstance(input map[gkr.Variable]frontend.Variable) (map[gkr.Variable]frontend.Variable, error) {
+	if c.finalized {
+		return nil, errors.New("instance added after the GKR circuit was finalized")
+	}
+
 	if len(input) != len(c.ins) {
 		for k := range input {
 			if k >= gkr.Variable(len(c.circuit)) {
@@ -200,6 +208,8 @@ func (c *Circuit) AddInstance(input map[gkr.Variable]frontend.Variable) (map[gkr
 
 // finalize encodes the verification circuitry for the GKR circuit.
 func (c *Circuit) finalize(api frontend.API) error {
+	// must be set even when there are no instances, as a later one would be left unconstrained.
+	c.finalized = true
 
 	// if the circuit is empty or with no instances, there is nothing to do.
 	if len(c.outs) == 0 || len(c.assignments[0]) == 0 { // wire 0 is always an input wire
